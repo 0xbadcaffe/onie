@@ -1,0 +1,88 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Run in BPI-R3 rescue from a tmpfs containing the three build artifacts.
+# Exercise the actual archives on RAM loop devices. Only the kernel metadata
+# for the proposed partition layout is simulated. No SD device enters the jail.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+platform=arm64-bananapi_bpi_r3-r0
+[ "$(onie-sysinfo -p)" = "$platform" ]
+grep -qw boot_reason=rescue /proc/cmdline
+grep -q ' /tmp tmpfs ' /proc/mounts
+work=$(mktemp -d /tmp/r3-lifecycle.XXXXXX)
+boot=
+identity=
+cleanup()
+{
+    if grep -q " $work/" /proc/mounts; then
+        echo "Test volume still mounted, retaining $work" >&2
+        return 1
+    fi
+    if [ -n "$identity" ]; then losetup -d "$identity"; fi
+    if [ -n "$boot" ]; then losetup -d "$boot"; fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+root=$work/root
+mkdir -p "$root"
+cp -a /bin /sbin /lib /usr /etc "$root/"
+mkdir -p "$root/run" "$root/tmp" "$root/dev" "$root/proc/device-tree" "$root/var/tmp"
+mknod "$root/dev/null" c 1 3
+cp /proc/device-tree/compatible "$root/proc/device-tree/compatible"
+echo 'boot_reason=rescue boot_env=recovery' >"$root/proc/cmdline"
+: > "$root/proc/mounts"
+sys=$root/sys/block/mmcblk0
+mkdir -p "$sys/device" "$sys/queue" "$sys/mmcblk0p5" "$sys/mmcblk0p6"
+echo SD >"$sys/device/type"
+echo 512 >"$sys/queue/logical_block_size"
+echo 524288 >"$sys/mmcblk0p5/size"
+echo 1048576 >"$sys/mmcblk0p5/start"
+echo PARTNAME=ONIE-R3 >"$sys/mmcblk0p5/uevent"
+echo 2048 >"$sys/mmcblk0p6/size"
+echo 1572864 >"$sys/mmcblk0p6/start"
+echo PARTNAME=ONIE-TLV >"$sys/mmcblk0p6/uevent"
+cp "onie-installer-$platform" "$root/nos"
+cp "onie-updater-$platform" "$root/update"
+gzip -dc onie-bananapi_bpi_r3-r0.bin.gz > "$work/boot.img"
+dd if=/dev/zero of="$work/tlv.img" bs=1M count=1
+boot=$(losetup -f)
+losetup "$boot" "$work/boot.img" || { boot=; exit 1; }
+identity=$(losetup -f)
+losetup "$identity" "$work/tlv.img" || { identity=; exit 1; }
+# Major 7 is the Linux loop driver, never the board's MMC driver.
+mknod "$root/dev/mmcblk0p5" b 7 "${boot#/dev/loop}"
+mknod "$root/dev/mmcblk0p6" b 7 "${identity#/dev/loop}"
+chroot "$root" /bin/sh -e <<'JAIL'
+. /lib/onie/init-arch
+init_arch
+[ -b /dev/onie-tlv ]
+onie-syseeprom -s 0x21=BPI-R3,0x23=RAM-TEST,0x24=02:00:00:00:03:01 >/dev/null
+onie-syseeprom | grep -q 'Checksum is valid'
+[ "$(onie-sysinfo -s)" = RAM-TEST ]
+before=$(sha256sum /dev/onie-tlv)
+[ "$(onie-boot-mode -g)" = install ]
+sh /nos
+[ "$(onie-nos-mode -g)" = yes ]
+[ "$(onie-boot-mode -g)" = none ]
+onie-boot-mode -o rescue
+[ "$(onie-boot-mode -g)" = rescue ]
+. /lib/onie/boot-mode-arch
+boot_env=sd
+rescue_revert_default_arch
+[ "$(onie-boot-mode -g)" = none ]
+onie-boot-mode -o update
+sh /update
+[ "$(onie-boot-mode -g)" = none ]
+check_backup() { cmp "$dir/onie.itb" "$dir/previous.itb"; }
+r3_on_sd ro check_backup
+onie-boot-mode -o uninstall
+[ "$(onie-boot-mode -g)" = uninstall ]
+. /lib/onie/uninstall-arch
+uninstall_system
+[ "$(onie-nos-mode -g)" = no ]
+[ "$(onie-boot-mode -g)" = install ]
+[ "$before" = "$(sha256sum /dev/onie-tlv)" ]
+echo PARTNAME=wrong >/sys/block/mmcblk0/mmcblk0p5/uevent
+if onie-boot-mode -o update; then exit 1; fi
+echo 'PASS RAM volume install, rescue, update, uninstall, TLV preservation and wrong layout rejection'
+JAIL

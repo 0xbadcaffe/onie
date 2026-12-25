@@ -1,0 +1,67 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Run from build-config in the Debian ONIE builder.
+set -euo pipefail
+image=$(realpath "${1:-../build/images}")
+name=bananapi_bpi_r3-r0
+platform=arm64-$name
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+cd "$scratch"
+for role in "$name" "demo-$platform"; do
+    itb=$image/$role.itb
+    test "$(fdtget "$itb" /configurations default)" = bananapi_bpi_r3
+    for component in kernel ramdisk fdt; do
+        node=/images/$component
+        test "$(fdtget "$itb" "$node/hash-1" algo)" = sha256
+        case "$component" in
+            kernel) index=0; address=44000000 ;;
+            fdt) index=1; address=48000000 ;;
+            ramdisk) index=2; address=49000000 ;;
+        esac
+        test "$(fdtget -tx "$itb" "$node" load)" = "$address"
+        dumpimage -T flat_dt -p "$index" -o "$component" "$itb" >/dev/null
+        read -ra words <<<"$(fdtget -tx "$itb" "$node/hash-1" value)"
+        digest=$(printf '%08x' "${words[@]/#/0x}")
+        test "$digest" = "$(sha256sum "$component" | cut -d' ' -f1)"
+        test -s "$component"
+    done
+    cmp kernel "$image/$name.vmlinuz"
+    test "$(fdtget fdt /soc/mmc@11230000 status)" = okay
+    sw=$(fdtget fdt /__symbols__ switch)
+    fdtget fdt "$sw" interrupt-controller >/dev/null
+    for n in 0 1 2 3 4; do
+        port=$sw/ports/port@$n
+        test "$(fdtget -d okay fdt "$port" status)" = okay
+        label=$(fdtget fdt "$port" label)
+        if ((n == 0)); then test "$label" = wan; else test "$label" = lan$((n-1)); fi
+    done
+    xz -dc ramdisk | cpio -it --quiet > manifest
+    grep -Eq '^(\./)?bin/onie-boot-mode$' manifest
+    grep -Eq '^(\./)?usr/bin/onie-syseeprom$' manifest
+    if [[ $role == "$name" ]]; then
+        cmp ramdisk "$image/$name.initrd"
+        grep -Eq '^(\./)?etc/rc3.d/S50discover.sh$' manifest
+        grep -Eq '^(\./)?bin/onie-uninstaller$' manifest
+    else
+        ! grep -Eq '^(\./)?etc/rc3.d/S50discover.sh$' manifest || exit 1
+    fi
+done
+volume=$image/onie-$name.bin
+test "$(stat -c %s "$volume")" = 268435456
+test "$(mtype -i "$volume" ::mode)" = install
+mtype -i "$volume" ::onie.itb | cmp - "$image/$name.itb"
+mtype -i "$volume" ::boot.scr >boot.scr
+dumpimage -l boot.scr | grep 'BPI-R3 ONIE'
+for kind in installer updater; do
+    archive=$image/onie-$kind-$platform
+    mkdir "$kind"
+    sed '1,/^exit_marker$/d' "$archive" | tar -xf - -C "$kind"
+done
+cmp "installer/installer/demo-$platform.itb" "$image/demo-$platform.itb"
+cd updater/installer
+test -r install-platform
+tar -xJf onie-update.tar.xz
+sha256sum -c onie.sha256
+cmp onie.itb "$image/$name.itb"
+echo "BPI-R3 FITs, SD volume, NOS installer and ONIE updater verified"

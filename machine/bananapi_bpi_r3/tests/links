@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Run from serial in rescue with cables on WAN, physical LAN1 and LAN2.
+# Flap the two LAN interfaces, leave WAN and the card untouched.
+set -eu
+[ "$(onie-sysinfo -p)" = arm64-bananapi_bpi_r3-r0 ]
+grep -qw 'boot_reason=rescue' /proc/cmdline
+[ "$(cat /proc/sys/kernel/tainted)" = 0 ]
+for p in wan lan0 lan1 lan2 lan3; do
+    [ -d "/sys/class/net/$p" ]
+done
+for p in lan0 lan1; do
+    flags=$(cat "/sys/class/net/$p/flags")
+    [ $((flags & 1)) -eq 0 ]
+    ! ip addr show dev "$p" | grep -q 'inet' || exit 1
+done
+old0=$(cat /proc/sys/net/ipv6/conf/lan0/disable_ipv6)
+old1=$(cat /proc/sys/net/ipv6/conf/lan1/disable_ipv6)
+cleanup()
+{
+    ip link set lan0 down
+    ip link set lan1 down
+    echo "$old0" >/proc/sys/net/ipv6/conf/lan0/disable_ipv6
+    echo "$old1" >/proc/sys/net/ipv6/conf/lan1/disable_ipv6
+}
+trap cleanup EXIT
+echo 1 >/proc/sys/net/ipv6/conf/lan0/disable_ipv6
+echo 1 >/proc/sys/net/ipv6/conf/lan1/disable_ipv6
+for round in 1 2 3; do
+    ip link set lan0 up
+    ip link set lan1 up
+    for p in wan lan0 lan1; do
+        count=0
+        base=/sys/class/net/$p
+        while [ "$(cat "$base/carrier")" != 1 ]; do
+            count=$((count+1))
+            [ "$count" -le 15 ] || exit 1
+            sleep 1
+        done
+        speed=$(cat "$base/speed")
+        duplex=$(cat "$base/duplex")
+        echo "round $round $p $speed $duplex"
+        [ "$speed" = 1000 ] && [ "$duplex" = full ] || exit 1
+    done
+    ip link set lan0 down
+    ip link set lan1 down
+    sleep 2
+    [ "$(cat /proc/sys/kernel/tainted)" = 0 ]
+done
+if dmesg | grep -E 'Oops:|BUG:|WARNING:|Call trace:|unhandled irq|exited with irqs disabled'; then
+    exit 1
+fi
+grep -Ei 'mt753|mdio' /proc/interrupts
+echo "PASS linked copper ports and clean kernel"
