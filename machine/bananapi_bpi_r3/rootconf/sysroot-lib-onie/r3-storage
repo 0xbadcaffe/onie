@@ -3,16 +3,17 @@
 r3_layout()
 {
     local disk=/sys/block/mmcblk0
+    # A TFTP rescue boot can have no card or a different partition map.
+    [ -b /dev/mmcblk0p5 ] && [ -b /dev/mmcblk0p6 ] || return 1
     tr '\0' '\n' < /proc/device-tree/compatible | grep -qx 'bananapi,bpi-r3' || return 1
     [ "$(cat "$disk/device/type")" = SD ] &&
     [ "$(cat "$disk/queue/logical_block_size")" = 512 ] &&
-    [ "$(cat "$disk/mmcblk0p5/start")" -eq 1048576 ] &&
-    [ "$(cat "$disk/mmcblk0p6/start")" -eq 1572864 ] &&
-    [ "$(cat "$disk/mmcblk0p5/size")" -eq 524288 ] &&
-    [ "$(cat "$disk/mmcblk0p6/size")" -eq 2048 ] &&
+    [ "$(cat "$disk/mmcblk0p5/start")" = 1048576 ] &&
+    [ "$(cat "$disk/mmcblk0p6/start")" = 1572864 ] &&
+    [ "$(cat "$disk/mmcblk0p5/size")" = 524288 ] &&
+    [ "$(cat "$disk/mmcblk0p6/size")" = 2048 ] &&
     grep -qx 'PARTNAME=ONIE-R3' "$disk/mmcblk0p5/uevent" &&
-    grep -qx 'PARTNAME=ONIE-TLV' "$disk/mmcblk0p6/uevent" &&
-    [ -b /dev/mmcblk0p5 ] && [ -b /dev/mmcblk0p6 ]
+    grep -qx 'PARTNAME=ONIE-TLV' "$disk/mmcblk0p6/uevent"
 }
 
 # Run a single operation with the FAT volume mounted. The subshell and
