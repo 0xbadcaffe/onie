@@ -9,6 +9,14 @@ R3_INSTALLER = $(IMAGEDIR)/onie-installer-$(PLATFORM)
 
 $(LINUXDIR)/.config: $(MACHINEDIR)/kernel/config
 
+# Missing built-ins leave ONIE without a usable network or storage path.
+$(STAMPDIR)/r3-builtins: $(LINUXDIR)/.config $(MACHINEDIR)/post-process.make
+	$(Q) for opt in NET_MEDIATEK_SOC NET_DSA NET_DSA_MT7530_MDIO \
+		MEDIATEK_GE_PHY MMC_MTK VFAT_FS SENSORS_PWM_FAN MTK_SOC_THERMAL; do \
+		grep -qx "CONFIG_$$opt=y" $< || { echo "Missing built-in $$opt"; exit 1; }; done
+	$(Q) touch $@
+$(KERNEL_BUILD_STAMP): $(STAMPDIR)/r3-builtins
+
 $(R3_DTB): $(KERNEL_INSTALL_STAMP) $(MACHINEDIR)/onie.dtso
 	$(Q) dtc -@ -I dts -O dtb -o $@.dtbo $(MACHINEDIR)/onie.dtso
 	$(Q) fdtoverlay -i $(IMAGEDIR)/$(MACHINE_PREFIX).dtb -o $@ \
