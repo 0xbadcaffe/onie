@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+set -eu
+
+machine=$(dirname "$0")
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+cp "$machine/fit.its" "$stage/"
+ln -s "$(realpath "$1")" "$stage/onie.vmlinuz"
+ln -s "$(realpath "$2")" "$stage/board.dtb"
+ln -s "$(realpath "$3")" "$stage/ramdisk.xz"
+mkimage -f "$stage/fit.its" "$4.tmp"
+mv "$4.tmp" "$4"

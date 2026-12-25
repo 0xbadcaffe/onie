@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-2.0
+# The arm64 kernel's 'all' target also builds the upstream SD overlay.
+R3_DTS = $(LINUX_BOOTDIR)/dts/mediatek
+R3_DTB = $(MBUILDDIR)/board.dtb
+R3_FIT_DEPS = $(R3_DTB) $(MACHINEDIR)/fit.its $(MACHINEDIR)/make-fit
+R3_BOOT = $(MBUILDDIR)/boot.scr
+R3_DEMO = $(IMAGEDIR)/demo-$(PLATFORM).itb
+R3_INSTALLER = $(IMAGEDIR)/onie-installer-$(PLATFORM)
+
+$(LINUXDIR)/.config: $(MACHINEDIR)/kernel/config
+
+$(R3_DTB): $(KERNEL_INSTALL_STAMP) $(MACHINEDIR)/onie.dtso
+	$(Q) dtc -@ -I dts -O dtb -o $@.dtbo $(MACHINEDIR)/onie.dtso
+	$(Q) fdtoverlay -i $(IMAGEDIR)/$(MACHINE_PREFIX).dtb -o $@ \
+		$(R3_DTS)/mt7986a-bananapi-bpi-r3-sd.dtbo $@.dtbo
+	$(Q) test "$$(fdtget $@ /soc/mmc@11230000 status)" = okay
+	$(Q) for p in 0 1 2 3 4; do \
+		port=$$(fdtget $@ /__symbols__ switch)/ports/port@$$p; \
+		test "$$(fdtget -d okay $@ $$port status)" = okay || exit 1; done
+
+$(ITB_IMAGE): $(R3_FIT_DEPS) $(SYSROOT_CPIO_XZ)
+	$(Q) $(MACHINEDIR)/make-fit $(KERNEL_VMLINUZ) $(R3_DTB) $(SYSROOT_CPIO_XZ) $@
+
+$(R3_BOOT): $(MACHINEDIR)/boot.cmd | $(TREE_STAMP)
+	$(Q) mkimage -A arm64 -T script -C none -n 'BPI-R3 ONIE' -d $< $@
+
+$(IMAGE_BIN_STAMP): $(R3_BOOT)
+UPDATER_IMAGE_PARTS = $(UPDATER_ITB) $(MBUILDDIR)/onie.sha256
+$(MBUILDDIR)/onie.sha256: $(UPDATER_ITB)
+	$(Q) cd $(MBUILDDIR) && sha256sum onie.itb > $@
+$(IMAGE_UPDATER_STAMP): $(MBUILDDIR)/onie.sha256 $(MACHINEDIR)/installer/install-platform
+
+# The in-tree demo uses the same DT and RAM layout as the ONIE kernel.
+$(R3_DEMO): $(R3_FIT_DEPS) $(MBUILDDIR)/demo.initrd
+	$(Q) $(MACHINEDIR)/make-fit $(KERNEL_VMLINUZ) $(R3_DTB) $(MBUILDDIR)/demo.initrd $@
+
+DEMO_IMAGE_PARTS = $(R3_DEMO)
+DEMO_IMAGE_PARTS_COMPLETE = $(R3_DEMO)
+DEMO_ARCH_BINS = $(DEMO_OS_BIN)
+override DEMO_INSTALLER_DIR = $(MACHINEDIR)/demo/installer
+
+$(R3_INSTALLER): $(IMAGEDIR)/demo-installer-$(PLATFORM).bin
+	$(Q) cp $< $@
+PLATFORM_IMAGE_COMPLETE += $(R3_INSTALLER)
+
+# Replace the demo's NOR-only reboot helpers with SD boot-mode requests.
+$(MBUILDDIR)/demo.initrd: $(STAMPDIR)/r3-demo-commands
+$(STAMPDIR)/r3-demo-commands: $(STAMPDIR)/demo-sysroot-complete $(MACHINEDIR)/demo/command
+	$(Q) for mode in install rescue update uninstall; do \
+		cp $(MACHINEDIR)/demo/command $(MBUILDDIR)/demo-sysroot/bin/$$mode || exit 1; done
+	$(Q) touch $@

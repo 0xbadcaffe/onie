@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: GPL-2.0
+# BPI-R3 SD layout. Never infer a free slot from its number or its contents.
+r3_layout()
+{
+    local disk=/sys/block/mmcblk0
+    tr '\0' '\n' < /proc/device-tree/compatible | grep -qx 'bananapi,bpi-r3' || return 1
+    [ "$(cat "$disk/device/type")" = SD ] &&
+    [ "$(cat "$disk/queue/logical_block_size")" = 512 ] &&
+    [ "$(cat "$disk/mmcblk0p5/start")" -eq 1048576 ] &&
+    [ "$(cat "$disk/mmcblk0p6/start")" -eq 1572864 ] &&
+    [ "$(cat "$disk/mmcblk0p5/size")" -eq 524288 ] &&
+    [ "$(cat "$disk/mmcblk0p6/size")" -eq 2048 ] &&
+    grep -qx 'PARTNAME=ONIE-R3' "$disk/mmcblk0p5/uevent" &&
+    grep -qx 'PARTNAME=ONIE-TLV' "$disk/mmcblk0p6/uevent" &&
+    [ -b /dev/mmcblk0p5 ] && [ -b /dev/mmcblk0p6 ]
+}
+
+# Run a single operation with the FAT volume mounted. The subshell and
+# exclusive lock cover validation, mutation and the final unmount.
+r3_on_sd()
+(
+    flock -n 9 || exit 1
+    r3_layout || { echo "Unrecognized BPI-R3 ONIE card" >&2; exit 1; }
+    ! grep -q '^/dev/mmcblk0p5 ' /proc/mounts || exit 1
+    dir=$(mktemp -d) || exit 1
+    trap 'rmdir "$dir"' EXIT
+    mount -t vfat -o "$1,nodev,nosuid,noexec,umask=077" /dev/mmcblk0p5 "$dir" || exit 1
+    trap 'umount "$dir" && rmdir "$dir"' EXIT
+    [ -s "$dir/boot.scr" ] && [ -s "$dir/onie.itb" ] || exit 1
+    shift
+    "$@" || exit 1
+    umount "$dir" || exit 1
+    trap - EXIT
+    rmdir "$dir"
+) 9>/run/r3-sd.lock
+
+r3_mode()
+{
+    case "$1" in
+        install|rescue|update|nos|x) ;;
+        *) return 1 ;;
+    esac
+    printf '%s\n' "$1" > "$dir/mode.tmp" &&
+    fsync "$dir/mode.tmp" &&
+    mv -f "$dir/mode.tmp" "$dir/mode"
+}
+
+r3_default()
+{
+    if [ -s "$dir/nos.itb" ]; then
+        r3_mode nos
+    else
+        r3_mode install
+    fi
+}
+
+r3_copy_fit()
+{
+    local src=$1 name=$2
+    [ -s "$src" ] && [ "$(stat -c %s "$src")" -lt 67108864 ] || return 1
+    [ "$(hexdump -n 4 -e '4/1 "%02x"' "$src")" = d00dfeed ] || return 1
+    cp "$src" "$dir/new.tmp" &&
+    fsync "$dir/new.tmp" &&
+    cmp "$src" "$dir/new.tmp" || return 1
+    if [ "$name" = onie ]; then
+        cp "$dir/onie.itb" "$dir/backup.tmp" &&
+        fsync "$dir/backup.tmp" &&
+        cmp "$dir/onie.itb" "$dir/backup.tmp" &&
+        mv -f "$dir/backup.tmp" "$dir/previous.itb" || return 1
+        sync || return 1
+    fi
+    mv -f "$dir/new.tmp" "$dir/$name.itb" || return 1
+    sync
+}
+
+r3_install()
+{
+    r3_copy_fit "$1" nos && r3_mode nos
+}
+
+r3_update()
+{
+    r3_copy_fit "$1" onie && r3_default
+}
+
+r3_uninstall()
+{
+    r3_mode install && rm -f "$dir/nos.itb"
+}

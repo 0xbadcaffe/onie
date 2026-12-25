@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0
+get_serial_num_platform()
+{
+    local value
+    [ -b /dev/onie-tlv ] && value=$(onie-syseeprom -g 0x23 2>/dev/null) &&
+        printf '%s\n' "$value"
+}
+
+get_part_num_platform()
+{
+    echo BPI-R3
+}
+
+get_ethaddr_platform()
+{
+    local mac
+    if [ -b /dev/onie-tlv ] && mac=$(onie-syseeprom -g 0x24 2>/dev/null); then
+        printf '%s\n' "$mac"
+    else
+        cat /sys/class/net/wan/address
+    fi
+}
