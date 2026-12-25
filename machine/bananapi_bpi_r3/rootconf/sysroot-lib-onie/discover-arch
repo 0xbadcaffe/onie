@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0
+# The only MMC device is the boot medium. Don't auto-mount boot, identity,
+# firmware or NOS partitions while searching for a network installer.
+skip_parts_arch()
+{
+    echo mmcblk0
+}

@@ -32,7 +32,8 @@ Network and RAM boot
 Use a trusted provisioning link on the copper WAN socket. The default
 ONIE DHCP and installer discovery interface is wan. The CPU link is
 eth0. Physical LAN1 through LAN4 are lan0 through lan3 and stay down
-during discovery. Use the serial console for administration. Telnet
+during discovery. Local discovery skips the boot card.
+Use the serial console for administration. Telnet
 and SSH listeners are off. The SFP cages and wireless interfaces are
 outside this port's scope.
 
@@ -128,7 +129,8 @@ Validation
 
 Run tests/links in RAM rescue on an isolated bench with three gigabit
 links on WAN, LAN1 and LAN2. It cycles the two LAN interfaces, checks
-speed, duplex, kernel diagnostics and restores the interfaces.
+speed, duplex and all five PHY interrupt mappings, requires interrupts
+on both connected LAN ports, then restores the interfaces.
 
 For storage tests without persisting anything, copy the two installer
 archives, gzip -c output of the .bin named onie-bananapi_bpi_r3-r0.bin.gz
