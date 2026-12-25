@@ -1,1 +1,1 @@
-../../bin/true
+../init.d/serial-only.sh
