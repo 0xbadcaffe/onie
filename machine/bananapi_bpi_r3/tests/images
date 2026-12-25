@@ -29,7 +29,11 @@ for role in "$name" "demo-$platform"; do
     cmp kernel "$image/$name.vmlinuz"
     test "$(fdtget fdt /soc/mmc@11230000 status)" = okay
     sw=$(fdtget fdt /__symbols__ switch)
-    fdtget fdt "$sw" interrupt-controller >/dev/null
+    fdtget -p fdt "$sw" > switch-properties
+    if grep -Eq '^(interrupt-controller|interrupts|interrupt-parent|#interrupt-cells)$' switch-properties; then
+        echo "Unexpected MT7531 interrupt configuration" >&2
+        exit 1
+    fi
     for n in 0 1 2 3 4; do
         port=$sw/ports/port@$n
         test "$(fdtget -d okay fdt "$port" status)" = okay

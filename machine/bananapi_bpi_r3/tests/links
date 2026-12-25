@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 # Run from serial in rescue with cables on WAN, physical LAN1 and LAN2.
-# Flap the two LAN interfaces, leave WAN and the card untouched.
+# Pass --cycle-wan only on a dedicated bench with a serial console.
 set -eu
 [ "$(onie-sysinfo -p)" = arm64-bananapi_bpi_r3-r0 ]
 grep -qw 'boot_reason=rescue' /proc/cmdline
@@ -9,22 +9,13 @@ grep -qw 'boot_reason=rescue' /proc/cmdline
 for p in wan lan0 lan1 lan2 lan3; do
     [ -d "/sys/class/net/$p" ]
 done
-# Each enabled PHY must have its own nested MT7531 interrupt. Checking
-# carrier alone would also pass with the old polling workaround.
-irq_count()
-{
-    awk -v key="mt7530-0:0$1" '
-        $NF == key {
-            for (i = 2; $i ~ /^[0-9]+$/; i++) total += $i
-            print total + 0
-            found = 1
-        }
-        END { if (!found) exit 1 }
-    ' /proc/interrupts
-}
-for phy in 0 1 2 3 4; do irq_count "$phy" >/dev/null; done
-before0=$(irq_count 1)
-before1=$(irq_count 2)
+case "${1:-}" in
+    --cycle-wan) [ "$(cat /sys/class/net/wan/carrier)" = 1 ] ;;
+    "") ;;
+    *) exit 2 ;;
+esac
+[ "$(dmesg | grep -c 'MT7531 PHY.*irq=POLL')" = 5 ]
+if grep -q mt7530 /proc/interrupts; then exit 1; fi
 for p in lan0 lan1; do
     flags=$(cat "/sys/class/net/$p/flags")
     [ $((flags & 1)) -eq 0 ]
@@ -39,6 +30,7 @@ if [ -d "$v6" ]; then
 fi
 cleanup()
 {
+    if [ "$cycle_wan" = yes ]; then ip link set wan up; fi
     ip link set lan0 down
     ip link set lan1 down
     if [ -n "${old0:-}" ]; then
@@ -46,12 +38,19 @@ cleanup()
         echo "$old1" >"$v6/lan1/disable_ipv6"
     fi
 }
+cycle_wan=no
+if [ "${1:-}" = --cycle-wan ]; then cycle_wan=yes; fi
 trap cleanup EXIT
 if [ -n "${old0:-}" ]; then
     echo 1 >"$v6/lan0/disable_ipv6"
     echo 1 >"$v6/lan1/disable_ipv6"
 fi
 for round in 1 2 3; do
+    if [ "$cycle_wan" = yes ]; then
+        ip link set wan down
+        sleep 2
+        ip link set wan up
+    fi
     ip link set lan0 up
     ip link set lan1 up
     for p in wan lan0 lan1; do
@@ -75,7 +74,4 @@ done
 if dmesg | grep -E 'Oops:|BUG:|WARNING:|Call trace:|unhandled irq|exited with irqs disabled'; then
     exit 1
 fi
-grep -Ei 'mt753|mdio' /proc/interrupts
-[ "$(irq_count 1)" -gt "$before0" ]
-[ "$(irq_count 2)" -gt "$before1" ]
 echo "PASS linked copper ports and clean kernel"

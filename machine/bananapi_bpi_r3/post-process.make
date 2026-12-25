@@ -17,14 +17,20 @@ $(STAMPDIR)/r3-builtins: $(LINUXDIR)/.config $(MACHINEDIR)/post-process.make
 	$(Q) touch $@
 $(KERNEL_BUILD_STAMP): $(STAMPDIR)/r3-builtins
 
-$(R3_DTB): $(KERNEL_INSTALL_STAMP) $(MACHINEDIR)/onie.dtso
+# On warm boots the shared switch IRQ can stop reporting link changes.
+# Select phylib polling in the final tree. DT overlays cannot remove a
+# property from their base tree. Both FITs use this exact same DTB.
+$(R3_DTB): $(KERNEL_INSTALL_STAMP) $(MACHINEDIR)/onie.dtso $(MACHINEDIR)/post-process.make
 	$(Q) dtc -@ -I dts -O dtb -o $@.dtbo $(MACHINEDIR)/onie.dtso
-	$(Q) fdtoverlay -i $(IMAGEDIR)/$(MACHINE_PREFIX).dtb -o $@ \
+	$(Q) fdtoverlay -i $(IMAGEDIR)/$(MACHINE_PREFIX).dtb -o $@.tmp \
 		$(R3_DTS)/mt7986a-bananapi-bpi-r3-sd.dtbo $@.dtbo
-	$(Q) test "$$(fdtget $@ /soc/mmc@11230000 status)" = okay
+	$(Q) fdtput -d $@.tmp "$$(fdtget $@.tmp /__symbols__ switch)" \
+		interrupt-controller '#interrupt-cells' interrupt-parent interrupts
+	$(Q) test "$$(fdtget $@.tmp /soc/mmc@11230000 status)" = okay
 	$(Q) for p in 0 1 2 3 4; do \
-		port=$$(fdtget $@ /__symbols__ switch)/ports/port@$$p; \
-		test "$$(fdtget -d okay $@ $$port status)" = okay || exit 1; done
+		port=$$(fdtget $@.tmp /__symbols__ switch)/ports/port@$$p; \
+		test "$$(fdtget -d okay $@.tmp $$port status)" = okay || exit 1; done
+	$(Q) mv $@.tmp $@
 
 $(ITB_IMAGE): $(R3_FIT_DEPS) $(SYSROOT_CPIO_XZ)
 	$(Q) $(MACHINEDIR)/make-fit $(KERNEL_VMLINUZ) $(R3_DTB) $(SYSROOT_CPIO_XZ) $@

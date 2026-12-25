@@ -40,8 +40,12 @@ outside this port's scope.
 The MT7531 has a shared interrupt. The older WAN-only tree removed
 four copper PHYs. A link change could then reach an unmapped nested
 interrupt. Keep the five copper ports in the upstream tree even when
-discovery uses a single port. The Linux 6.18 driver masks unused
-events through regmap. No runtime device-tree edits are needed.
+discovery uses a single port. With all PHYs mapped, a warm boot
+on 6.18.67 still left WAN stuck at no carrier after renegotiation.
+The build selects Linux PHY polling for all five copper ports in
+both FITs. Only link detection is polled. Packet handling is unchanged.
+Allow a polling interval for link transitions. No kernel patches,
+U-Boot edits or runtime device-tree changes are required.
 
 For rescue, serve the FIT from the directly connected provisioning
 host. Substitute the host and board addresses for the examples below.
@@ -129,8 +133,9 @@ Validation
 
 Run tests/links in RAM rescue on an isolated bench with three gigabit
 links on WAN, LAN1 and LAN2. It cycles the two LAN interfaces, checks
-speed, duplex and all five PHY interrupt mappings, requires interrupts
-on both connected LAN ports, then restores the interfaces.
+speed, duplex and polling on all five PHYs, then restores the interfaces.
+Use tests/links --cycle-wan from serial on a dedicated bench to cycle
+WAN too. Check connectivity to the provisioning host before and after.
 
 For storage tests without persisting anything, copy the two installer
 archives, gzip -c output of the .bin named onie-bananapi_bpi_r3-r0.bin.gz
