@@ -33,9 +33,8 @@ Use a trusted provisioning link on the copper WAN socket. The default
 ONIE DHCP and installer discovery interface is wan. The CPU link is
 eth0. Physical LAN1 through LAN4 are lan0 through lan3 and stay down
 during discovery. Local discovery skips the boot card.
-Use the serial console for administration. Telnet
-and SSH listeners are off. The SFP cages and wireless interfaces are
-outside this port's scope.
+Use the serial console for administration. Telnet and SSH listeners
+are off. SFP and Wi-Fi are outside this port's scope.
 
 The MT7531 has a shared interrupt. The older WAN-only tree removed
 four copper PHYs. A link change could then reach an unmapped nested
@@ -143,3 +142,35 @@ and tests/ram-lifecycle to a directory under /tmp in RAM rescue. Run
 sh ram-lifecycle there. The test uses actual archives on two loop
 devices in a chroot with synthetic partition metadata. It cannot prove
 persistent SD boot, U-Boot handoff, cold boot or power-loss recovery.
+
+Board results, 2026-12-25
+-------------------------
+
+Built 46a490768233 from onie-modernization-2026 (dc148c1d8ab2) with
+the Debian 13 builder, ONIE GCC 14.4.0, glibc 2.44 and Linux 6.18.67.
+tests/images passed for both FITs, the FAT image and both archives.
+SHA-256 of the FITs transferred over TFTP and checked in U-Boot
+
+    ONIE  bf394d73b583679f27fcb4fd9ac8e0b6278a0c1f496e33ec4f1a769307174032
+    Demo  6608b233cc884080bef632e2f2d0285be8a74a47d6609c31965aa7c30f59d1d5
+
+One BPI-R3 used its existing U-Boot 2024.10. WAN, LAN1 and LAN2
+remained connected. Both images booted from RAM. The demo recovered
+WAN after restarting negotiation and cycling the interface. ONIE
+booted once with a static address and once with DHCP. On each boot
+tests/links --cycle-wan passed all three rounds at 1000 Mb/s full
+duplex on each connected port. WAN ping passed before and after.
+All five PHYs reported polling. Kernel taint stayed zero.
+
+tests/ram-lifecycle passed on the board. A separate chroot run of
+discover and exec_installer used a dedicated WAN server, first with
+a static URL and then DHCPv4 option 114. Both the demo installer and
+ONIE updater arrived over HTTP and matched the build byte for byte.
+The harness supplied the boot arguments and partition metadata,
+isolated syslog and recorded reboot requests in place of resetting
+the board. Only RAM loop devices were writable in these tests.
+
+The existing card was refused as expected. SHA-256 matched before
+and after for all eight partitions and both GPT regions. Persistent
+installation, cold boot, SD mode transitions and rollback still need
+a dedicated card with the layout above. LAN3 and LAN4 had no peers.
