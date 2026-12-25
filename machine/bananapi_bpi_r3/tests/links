@@ -9,23 +9,48 @@ grep -qw 'boot_reason=rescue' /proc/cmdline
 for p in wan lan0 lan1 lan2 lan3; do
     [ -d "/sys/class/net/$p" ]
 done
+# Each enabled PHY must have its own nested MT7531 interrupt. Checking
+# carrier alone would also pass with the old polling workaround.
+irq_count()
+{
+    awk -v key="mt7530-0:0$1" '
+        $NF == key {
+            for (i = 2; $i ~ /^[0-9]+$/; i++) total += $i
+            print total + 0
+            found = 1
+        }
+        END { if (!found) exit 1 }
+    ' /proc/interrupts
+}
+for phy in 0 1 2 3 4; do irq_count "$phy" >/dev/null; done
+before0=$(irq_count 1)
+before1=$(irq_count 2)
 for p in lan0 lan1; do
     flags=$(cat "/sys/class/net/$p/flags")
     [ $((flags & 1)) -eq 0 ]
     ! ip addr show dev "$p" | grep -q 'inet' || exit 1
 done
-old0=$(cat /proc/sys/net/ipv6/conf/lan0/disable_ipv6)
-old1=$(cat /proc/sys/net/ipv6/conf/lan1/disable_ipv6)
+# Some ONIE builds omit the IPv6 module. Suppress link-local autoconfig
+# for the duration of this test only when the stack is present.
+v6=/proc/sys/net/ipv6/conf
+if [ -d "$v6" ]; then
+    old0=$(cat "$v6/lan0/disable_ipv6")
+    old1=$(cat "$v6/lan1/disable_ipv6")
+fi
 cleanup()
 {
     ip link set lan0 down
     ip link set lan1 down
-    echo "$old0" >/proc/sys/net/ipv6/conf/lan0/disable_ipv6
-    echo "$old1" >/proc/sys/net/ipv6/conf/lan1/disable_ipv6
+    if [ -n "${old0:-}" ]; then
+        echo "$old0" >"$v6/lan0/disable_ipv6"
+        echo "$old1" >"$v6/lan1/disable_ipv6"
+    fi
 }
 trap cleanup EXIT
-echo 1 >/proc/sys/net/ipv6/conf/lan0/disable_ipv6
-echo 1 >/proc/sys/net/ipv6/conf/lan1/disable_ipv6
+if [ -n "${old0:-}" ]; then
+    echo 1 >"$v6/lan0/disable_ipv6"
+    echo 1 >"$v6/lan1/disable_ipv6"
+fi
 for round in 1 2 3; do
     ip link set lan0 up
     ip link set lan1 up
@@ -51,4 +76,6 @@ if dmesg | grep -E 'Oops:|BUG:|WARNING:|Call trace:|unhandled irq|exited with ir
     exit 1
 fi
 grep -Ei 'mt753|mdio' /proc/interrupts
+[ "$(irq_count 1)" -gt "$before0" ]
+[ "$(irq_count 2)" -gt "$before1" ]
 echo "PASS linked copper ports and clean kernel"
