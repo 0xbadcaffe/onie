@@ -419,12 +419,13 @@ $(IMAGEDIR)/%.itb : $(KERNEL_INSTALL_STAMP) $(SYSROOT_CPIO_XZ) $(SCRIPTDIR)/onie
 $(UPDATER_ITB) : $(ITB_IMAGE)
 	ln -sf $< $@
 
+ONIE_BIN_PACKER ?= $(SCRIPTDIR)/onie-mk-bin.sh
 PHONY += image-bin
 image-bin: $(IMAGE_BIN_STAMP)
-$(IMAGE_BIN_STAMP): $(ITB_IMAGE) $(UBOOT_INSTALL_STAMP) $(SCRIPTDIR)/onie-mk-bin.sh
+$(IMAGE_BIN_STAMP): $(ITB_IMAGE) $(UBOOT_INSTALL_STAMP) $(ONIE_BIN_PACKER)
 	$(Q) echo "==== Create $(MACHINE_PREFIX) ONIE binary image ===="
-	$(Q) $(SCRIPTDIR)/onie-mk-bin.sh $(MACHINE_PREFIX) $(IMAGEDIR) \
-		$(MACHINEDIR) $(UBOOT_DIR) $(IMAGEDIR)/onie-$(MACHINE_PREFIX).bin
+	$(Q) $(ONIE_BIN_PACKER) $(MACHINE_PREFIX) $(IMAGEDIR) \
+		$(MACHINEDIR) "$(UBOOT_DIR)" $(IMAGEDIR)/onie-$(MACHINE_PREFIX).bin
 	$(Q) touch $@
 
 ifndef MAKE_CLEAN
