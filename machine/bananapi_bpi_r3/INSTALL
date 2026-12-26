@@ -85,11 +85,22 @@ start and size on the host before first use. From U-Boot run
 
     mmc dev 0
     part list mmc 0
-    fatload mmc 0:5 0x51000000 boot.scr && source 0x51000000
+    mmc dev 0 && fatload mmc 0:5 0x51000000 boot.scr 0x10000 && source 0x51000000
 
-The first successful boot enters installer discovery. Use the same
-command as a boot menu entry once tested. Keep the TFTP rescue path.
-A subsequent power cycle follows the board's saved boot selection.
+The first successful boot enters installer discovery. To keep an
+existing U-Boot menu, inspect printenv and append the next unused
+entry. For example, with bootmenu_0 through bootmenu_3 already in
+use and a bootcmd that runs bootmenu, try this in RAM first.
+
+    setenv onie_sd 'mmc dev 0 && fatload mmc 0:5 0x51000000 boot.scr 0x10000 && source 0x51000000'
+    setenv bootmenu_4 'ONIE SD - boot selected mode=run onie_sd'
+    bootmenu
+
+Select the new entry on every boot during testing. The saved menu
+default and the mode file on the card are independent. To persist
+the entry, back up the environment, repeat the two setenv commands
+from a fresh prompt and check printenv before saveenv. That command
+saves the entire environment. Keep an independent rescue entry.
 
 Identity and lifecycle
 ----------------------
@@ -127,6 +138,12 @@ and selects the default boot mode. FAT updates are not power-fail atomic.
 If the new kernel fails after handoff, interrupt boot and use TFTP
 rescue or boot previous.itb manually with the rescue bootargs above.
 
+    setenv bootargs console=ttyS0,115200n8 dhcp=wan boot_env=recovery boot_reason=rescue
+    mmc dev 0 && fatload mmc 0:5 0x58000000 previous.itb 0x4000000 && iminfo 0x58000000 && bootm 0x58000000#bananapi_bpi_r3
+
+Booting the backup is temporary. Use a known-good updater to restore
+the primary image. Updating again replaces the backup.
+
 Validation
 ----------
 
@@ -142,6 +159,23 @@ and tests/ram-lifecycle to a directory under /tmp in RAM rescue. Run
 sh ram-lifecycle there. The test uses actual archives on two loop
 devices in a chroot with synthetic partition metadata. It cannot prove
 persistent SD boot, U-Boot handoff, cold boot or power-loss recovery.
+
+With the dedicated card, serve the installer via DHCPv4 option 114
+on the isolated WAN link. After installation, select the SD entry
+again. Run sh /tmp/sd-state nos installed from the demo after a warm
+reboot and a power cycle. Copy tests/sd-state to /tmp each boot.
+Compare the printed hashes with the host files. The check mounts the
+boot volume read-only. It never sets the next mode.
+
+Use rescue from the demo, select the SD entry and run
+sh /tmp/sd-state rescue installed. The next SD boot should start the
+demo again. For update, point option 114 at the updater, run update
+in the demo and select SD. Check onie.itb against the new build,
+previous.itb against the old build and nos.itb against the original
+demo. Test the backup before restoring the original updater. For
+uninstall, run uninstall in the demo and select SD. Check for the
+install mode and absence of nos.itb from U-Boot before offering the
+installer again. Stop the DHCP and file servers after the test.
 
 Board results, 2026-12-25
 -------------------------
