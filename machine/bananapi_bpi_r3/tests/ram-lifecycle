@@ -81,6 +81,18 @@ sh /update
 [ "$(onie-boot-mode -g)" = none ]
 check_backup() { cmp "$dir/onie.itb" "$dir/previous.itb"; }
 r3_on_sd ro check_backup
+check_truncated()
+{
+    local hashes
+    hashes=$(sha256sum "$dir/"*.itb "$dir/mode") || return 1
+    dd if="$dir/onie.itb" of=/tmp/short.itb bs=64 count=1 || return 1
+    if r3_update /tmp/short.itb || r3_install /tmp/short.itb; then
+        echo "Truncated FIT accepted" >&2
+        return 1
+    fi
+    [ "$hashes" = "$(sha256sum "$dir/"*.itb "$dir/mode")" ]
+}
+r3_on_sd rw check_truncated
 onie-boot-mode -o uninstall
 [ "$(onie-boot-mode -g)" = uninstall ]
 . /lib/onie/uninstall-arch

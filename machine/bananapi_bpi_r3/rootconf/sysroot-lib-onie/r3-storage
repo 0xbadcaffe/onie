@@ -57,9 +57,14 @@ r3_default()
 
 r3_copy_fit()
 {
-    local src=$1 name=$2
-    [ -s "$src" ] && [ "$(stat -c %s "$src")" -lt 67108864 ] || return 1
-    [ "$(hexdump -n 4 -e '4/1 "%02x"' "$src")" = d00dfeed ] || return 1
+    local src=$1 name=$2 size header
+    # Both platform FITs store all components inline. The big-endian FDT
+    # totalsize must cover the entire file before we rotate either image.
+    [ -f "$src" ] || return 1
+    size=$(stat -c %s "$src") || return 1
+    [ "$size" -ge 40 ] && [ "$size" -lt 67108864 ] || return 1
+    header=$(hexdump -n 8 -e '8/1 "%02x"' "$src") || return 1
+    [ "$header" = "$(printf 'd00dfeed%08x' "$size")" ] || return 1
     cp "$src" "$dir/new.tmp" &&
     fsync "$dir/new.tmp" &&
     cmp "$src" "$dir/new.tmp" || return 1
