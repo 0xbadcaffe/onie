@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Read-only check of an operator-provisioned BPI-R3 identity after boot.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+fail()
+{
+    echo "BPI-R3 identity: $*" >&2
+    exit 1
+}
+
+[ "$#" -eq 2 ] || fail "usage: $0 SERIAL MAC"
+[ -n "$1" ] && [ "$1" != Unknown ] || fail "missing expected serial"
+lower()
+{
+    printf '%s\n' "$1" | tr A-F a-f
+}
+mac=$(lower "$2")
+echo "$mac" | grep -Eq '^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$' &&
+    [ "$mac" != 00:00:00:00:00:00 ] || fail "expected a unicast MAC"
+
+platform=arm64-bananapi_bpi_r3-r0
+[ "$(onie-sysinfo -p)" = "$platform" ] || fail "wrong platform"
+. /lib/onie/r3-storage
+r3_layout || fail "unrecognized SD layout"
+[ "$(readlink /dev/onie-tlv)" = /dev/mmcblk0p6 ] || fail "wrong TLV device"
+before=$(sha256sum /dev/onie-tlv)
+
+# On empty or corrupt media the applet may display a newly created
+# in-memory table with a valid checksum. Also require the stored fields.
+report=$(onie-syseeprom 2>&1) || fail "EEPROM read failed"
+case "$report" in
+    *"Using default contents"*) fail "missing or invalid stored identity" ;;
+esac
+echo "$report" | grep -Fxq 'Checksum is valid.' || fail "bad checksum"
+[ "$(onie-syseeprom -g 0x21)" = BPI-R3 ] || fail "wrong product"
+[ "$(onie-syseeprom -g 0x28)" = "$platform" ] || fail "wrong platform TLV"
+[ "$(onie-syseeprom -g 0x23)" = "$1" ] || fail "serial TLV mismatch"
+[ "$(onie-sysinfo -s)" = "$1" ] || fail "sysinfo serial mismatch"
+[ "$(lower "$(onie-syseeprom -g 0x24)")" = "$mac" ] || fail "MAC TLV mismatch"
+[ "$(lower "$(onie-sysinfo -e)")" = "$mac" ] || fail "sysinfo MAC mismatch"
+[ "$(cat /sys/class/net/wan/address)" = "$mac" ] || fail "WAN MAC mismatch"
+[ "$before" = "$(sha256sum /dev/onie-tlv)" ] || fail "TLV volume changed"
+echo "$before"
+echo "PASS SD identity, sysinfo and active WAN MAC"
