@@ -205,6 +205,46 @@ isolated syslog and recorded reboot requests in place of resetting
 the board. Only RAM loop devices were writable in these tests.
 
 The existing card was refused as expected. SHA-256 matched before
-and after for all eight partitions and both GPT regions. Persistent
-installation, cold boot, SD mode transitions and rollback still need
-a dedicated card with the layout above. LAN3 and LAN4 had no peers.
+and after for all eight partitions and both GPT regions. LAN3 and
+LAN4 had no peers.
+
+Dedicated microSD results, 2026-12-26
+-------------------------------------
+
+On a BPI-R3 with U-Boot 2024.10 and a 32 GB card, the fifth menu
+entry loaded boot.scr. The original four entries and default stayed
+in place. All resets in this series were software reboots. The SD
+entry was selected explicitly. WAN was on an isolated provisioning
+link with DHCPv4 option 114 and HTTP.
+
+  * Installed the in-tree demo via discovery. Rebooted into the demo,
+    requested rescue and verified the next SD boot returned to the demo.
+  * Updated ONIE from 46a490768233 to 934908f5db18 via discovery.
+    Checked the primary, backup and unchanged NOS against the builds.
+    Booted the updated rescue and ran tests/ram-lifecycle, including
+    rejection of truncated FITs on loop devices.
+  * Booted previous.itb manually in recovery. Verified the running
+    storage helper against the old source. Reinstalled the original
+    ONIE FIT with its updater over WAN. The two ONIE hashes exchanged
+    places and the demo still booted.
+  * Requested uninstall from the demo. U-Boot showed install mode and
+    no nos.itb. Discovery installed the rebuilt demo. Selected entry 5
+    using the menu keys and verified the demo with tests/sd-state.
+
+SHA-256 for the second build
+
+    ONIE  548b02a5b4444750031792e46d2159678e923e208f5cd712d73a276d315cdde7
+    Demo  2e1d9094cdb92b928dd2fb76aa12f3530c4fd3d228c5fd4929facb34f6a1cb3b
+
+During readback after the first update, U-Boot once reported no
+partition table and mmc_init returned -95. The next reads succeeded
+without a repair. The primary GPT, BL2, factory area, FIP, raw TLV,
+boot script and original test FITs matched the pre-test hashes.
+Both environment copies matched the snapshot after adding entry 5.
+Power interruption during writes was not tested.
+
+Separately, the standalone OpenWrt 25.12.7 installer verified the
+production FIT and refused this card because it lacks an enrolled
+raw production slot. Its RAM test read back all 12,320,772 bytes and
+ran the OpenWrt shell and UCI in a chroot. This did not install or
+boot OpenWrt from the ONIE FAT volume.
