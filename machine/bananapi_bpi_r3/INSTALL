@@ -213,9 +213,8 @@ Dedicated microSD results, 2026-12-26
 
 On a BPI-R3 with U-Boot 2024.10 and a 32 GB card, the fifth menu
 entry loaded boot.scr. The original four entries and default stayed
-in place. All resets in this series were software reboots. The SD
-entry was selected explicitly. WAN was on an isolated provisioning
-link with DHCPv4 option 114 and HTTP.
+in place. Each boot used an explicit SD selection. WAN was on an
+isolated provisioning link with DHCPv4 option 114 and HTTP.
 
   * Installed the in-tree demo via discovery. Rebooted into the demo,
     requested rescue and verified the next SD boot returned to the demo.
@@ -230,6 +229,11 @@ link with DHCPv4 option 114 and HTTP.
   * Requested uninstall from the demo. U-Boot showed install mode and
     no nos.itb. Discovery installed the rebuilt demo. Selected entry 5
     using the menu keys and verified the demo with tests/sd-state.
+  * Power-cycled the board after reinstall. BL2 reported a cold boot.
+    The serial watcher interrupted the default menu and ran onie_sd.
+    The demo booted with boot_env=sd and boot_reason=nos, acquired a
+    WAN DHCP lease and passed tests/sd-state. The hashes of boot.scr,
+    mode, onie.itb, previous.itb and nos.itb matched the warm boot.
 
 SHA-256 for the second build
 
