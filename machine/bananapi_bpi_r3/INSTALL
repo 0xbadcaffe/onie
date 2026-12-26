@@ -96,11 +96,23 @@ use and a bootcmd that runs bootmenu, try this in RAM first.
     setenv bootmenu_4 'ONIE SD - boot selected mode=run onie_sd'
     bootmenu
 
-Select the new entry on every boot during testing. The saved menu
-default and the mode file on the card are independent. To persist
-the entry, back up the environment, repeat the two setenv commands
-from a fresh prompt and check printenv before saveenv. That command
-saves the entire environment. Keep an independent rescue entry.
+The saved menu default and the mode file on the card are independent.
+For a one-boot unattended trial with the SD command at bootmenu_4,
+check the command first and use its zero-based index as the default.
+
+    printenv bootmenu_4 onie_sd bootcmd bootmenu_default
+    setenv bootmenu_default 4
+    bootmenu 3
+
+Leave the keyboard idle. Entry 5 should start after three seconds.
+Without saveenv this choice lasts only until reset. Do not save it
+on an A/B test card if the original default must remain in place.
+
+For a dedicated ONIE deployment with bootcmd set to bootmenu, keep
+an independent rescue entry and a backup of both environment copies.
+Set the SD entry and its matching default from a fresh prompt. Check
+printenv before using saveenv, which saves the entire environment.
+Use a nonzero countdown so an operator can enter rescue.
 
 Identity and lifecycle
 ----------------------
@@ -110,16 +122,31 @@ TlvInfo applet operates on the first 2048 bytes of ONIE-TLV through
 /dev/onie-tlv after layout validation. This removable identity travels
 with the card and provides no hardware root of trust. Provision a
 unique operator-owned serial number and allocated unicast MAC once,
-from rescue, with real values for SERIAL and MAC.
+from rescue, with real values for SERIAL and MAC. Back up partition 6
+off the card and check for existing owner data before writing.
+For this one-port profile, allocate one address. On an isolated lab
+network use a unique locally administered unicast address and a lab
+serial. Keep them with the card inventory, out of the image.
 
-    onie-syseeprom -s "0x21=BPI-R3,0x23=$SERIAL,0x24=$MAC,0x28=arm64-bananapi_bpi_r3-r0"
+    onie-syseeprom -s "0x21=BPI-R3,0x23=$SERIAL,0x24=$MAC,0x28=arm64-bananapi_bpi_r3-r0,0x2a=1"
+    sync
     onie-syseeprom
     onie-sysinfo -s
+    onie-sysinfo -e
 
-Check the CRC and identity before rebooting. An unprovisioned card
-uses the driver MAC and reports an unknown serial. Never clone an
-identity across boards. Firmware, TLVs and the boot script are outside
-the updater's write set.
+Verify the actual fields before rebooting. A blank or corrupt record can
+cause the applet to display an empty default table with a valid CRC.
+Network initialization applies the stored MAC on the next ONIE boot.
+It does not set the U-Boot MAC or configure an independently installed
+NOS. After boot, copy tests/sd-identity to /tmp and run
+
+    sh /tmp/sd-identity "$SERIAL" "$MAC"
+
+Repeat in rescue and the demo after an update. Compare the partition
+hashes and check the DHCP server observed the expected source MAC.
+The test only reads the card. An unprovisioned card uses the driver
+MAC and reports an unknown serial. Never clone an identity across
+boards. The updater leaves firmware, TLVs and the boot script alone.
 
 From rescue on a provisioned test card, one operation per boot
 
@@ -147,11 +174,20 @@ the primary image. Updating again replaces the backup.
 Validation
 ----------
 
-Run tests/links in RAM rescue on an isolated bench with three gigabit
-links on WAN, LAN1 and LAN2. It cycles the two LAN interfaces, checks
-speed, duplex and polling on all five PHYs, then restores the interfaces.
-Use tests/links --cycle-wan from serial on a dedicated bench to cycle
-WAN too. Check connectivity to the provisioning host before and after.
+From serial in rescue, use an isolated bench and choose the physical
+copper ports with gigabit peers. Do not connect two ports to a live LAN.
+
+    tests/links                 WAN, LAN1 and LAN2
+    tests/links --lan34         WAN, LAN3 and LAN4
+    tests/links --all           WAN and all four LAN ports
+    tests/links --wan-only      WAN only
+
+Each run checks PHY polling on all five ports. The selected LAN ports
+must start down and unnumbered. Each round brings them up, verifies
+1000 Mb/s full duplex on the selected links and returns them to down.
+To renegotiate WAN too, put --cycle-wan before the selection flag.
+Check connectivity to the provisioning host before and after. A WAN-only
+pass gives no evidence of carrier or speed on any LAN port.
 
 For storage tests without persisting anything, copy the two installer
 archives, gzip -c output of the .bin named onie-bananapi_bpi_r3-r0.bin.gz
@@ -252,3 +288,38 @@ production FIT and refused this card because it lacks an enrolled
 raw production slot. Its RAM test read back all 12,320,772 bytes and
 ran the OpenWrt shell and UCI in a chroot. This did not install or
 boot OpenWrt from the ONIE FAT volume.
+
+SD identity checks, 2026-12-26
+------------------------------
+
+A 32 GB test card had a verified blank ONIE-TLV partition. After backing
+it up, we used onie-syseeprom in SD rescue to set a lab serial, one
+locally administered unicast MAC, product and platform. An independent
+readback checked the TlvInfo length, fields and CRC32. Only the first
+84 bytes contained data.
+
+The DHCP server on the isolated WAN link offered a lease only to that
+MAC. U-Boot used a different address. ONIE rescue and the demo reported
+the provisioned identity, received a lease on WAN and each returned
+three of three pings. The read-only check rejected a different serial,
+a different MAC, a multicast address and an all-zero address.
+
+We updated ONIE from 46a490768233 to 934908f5db18 and restored the
+original version using its updater. The complete identity partition
+matched after each operation. The boot script, original demo, primary
+and backup images, original A/B entries and both saved environment
+copies matched the initial state after restoration. A three-second
+menu timeout selected entry 5 with a temporary default. The saved
+default remained entry 1. These identity tests used software restarts.
+The earlier demo cold boot preceded identity provisioning.
+
+With only WAN connected, tests/links --cycle-wan --wan-only negotiated
+1000 Mb/s full duplex in all three rounds. All three pings returned
+before and after cycling WAN. LAN3 and LAN4 still need gigabit peers.
+
+Separate tests in RAM on the board used loop devices with synthetic
+partition metadata. Blank and CRC-damaged records fell back to the WAN
+address and an unknown serial without modifying the record. Filling the
+test FAT volume made staging fail. Both ONIE images, the demo and the
+mode file matched after remount. Retrying with partial staging files
+succeeded. This did not simulate a power cut during an SD write.
