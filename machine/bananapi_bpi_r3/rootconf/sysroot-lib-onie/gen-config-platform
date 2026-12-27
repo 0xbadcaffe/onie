@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+# Limit DHCP and installer discovery to the WAN socket, never the DSA conduit.
+gen_live_config()
+{
+    echo onie_dhcp=wan
+}

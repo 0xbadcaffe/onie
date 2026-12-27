@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0
+# The BPI-R3 has no dedicated system EEPROM. Only expose a specifically
+# provisioned TLV partition, never a factory or firmware area.
+init_arch()
+{
+    . /lib/onie/r3-storage
+    if r3_layout; then
+        ln -sf /dev/mmcblk0p6 /dev/onie-tlv
+    else
+        echo "BPI-R3 SD layout absent. No storage or identity binding." >/dev/console
+    fi
+}

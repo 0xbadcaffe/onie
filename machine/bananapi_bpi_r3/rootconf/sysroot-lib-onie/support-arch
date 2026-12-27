@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+support_arch()
+{
+    cat /proc/partitions > "${save_dir:?}/partitions.txt"
+    cat /proc/interrupts > "${save_dir:?}/interrupts.txt"
+}

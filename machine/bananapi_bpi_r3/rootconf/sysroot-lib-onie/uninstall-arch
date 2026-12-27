@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0
+. /lib/onie/r3-storage
+
+uninstall_system()
+{
+    if [ "${onie_testing:-}" = y ]; then
+        echo "Testing removal of nos.itb only"
+        return 0
+    fi
+    r3_on_sd rw r3_uninstall
+}

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0
+. /lib/onie/r3-storage
+
+rescue_revert_default_arch()
+{
+    # A TFTP or fallback rescue boot must leave the card untouched.
+    [ "${boot_env:-}" = sd ] || return 0
+    r3_on_sd rw r3_default
+}
+
+check_nos_mode_arch()
+{
+    [ "$(onie-nos-mode -g)" = yes ] || return 1
+    r3_on_sd rw r3_mode nos
+}
+
+install_remain_sticky_arch()
+{
+    r3_on_sd rw r3_mode install
+}
