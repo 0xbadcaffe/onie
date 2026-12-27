@@ -16,8 +16,9 @@ of a checkout owned by the build user, run
 The tree selects the armv8a toolchain and kernel versions. No external
 SDK, proprietary board files or separately built NOS are required.
 The board must already boot from microSD to U-Boot with MMC, FIT,
-script, fatload, fatsize, fatwrite, mw, itest, iminfo and bootm support. Keep serial connected at 115200
-8N1. The image leaves the boot firmware and its environment alone.
+script, fatload, fatsize, fatwrite, mw, itest, iminfo and bootm support.
+Keep serial connected at 115200 8N1. The image leaves the boot firmware
+and its environment alone.
 
 Artifacts in build/images
 
@@ -391,3 +392,35 @@ test. Kernel taint stayed zero. All four LAN ports returned to the
 down state without IP addresses. The ONIE-TLV partition still matched
 the backup. These checks covered link negotiation on each LAN pair.
 They did not measure LAN throughput or exercise all four LANs at once.
+
+Guarded recovery checks, 2026-12-27
+-----------------------------------
+
+Built 34dff7cdb995 in a clean checkout with the Debian 13 ONIE
+builder. The only build inputs restored from cache were downloads
+and the ONIE GCC 14.4.0 toolchain. Linux 6.18.67, packages and both
+images were rebuilt. tests/images verified both FITs, the boot
+volume and both installer archives, including the updater's copy
+of r3-storage. ONIE FIT SHA-256
+
+    dbd2c81f6543b56327012045e1b40be7808f87331c578b62fe4d4477f1bf50c4
+
+On QEMU virt, tests/boot-recovery observed the primary kernel panic,
+the ten-second reset and the backup rescue shell after reselecting
+the same U-Boot entry. The marker survived and the backup matched.
+The separate qemu_armv8a build used the same shared code at 58199e3ee29d
+and its pinned Linux 5.4.86. The upstream ARM64 ISO boot test passed.
+The guest reported the expected platform, serial, MAC and vendor ID.
+The sysinfo checks covered environment, board and architecture hook
+precedence, missing hooks and a same-named executable on PATH.
+
+On the BPI-R3, the first RAM test missed the startup step that creates
+machine.conf. After running S05gen-config.sh in the test root, the
+same images passed tests/ram-lifecycle --candidate. The running rescue
+kernel used the new userspace on RAM loop devices. Simulated taint
+kept the marker and stopped discovery. A healthy startup cleared it.
+Repair of damaged and missing primaries preserved the backup. Full
+volume rejection, retry, install, rescue, update, uninstall and TLV
+checks passed. The SD boot volume, both saved environment copies and
+identity partition matched their pre-test hashes. The new boot script
+has not been exercised on physical SD or through a power cut.
