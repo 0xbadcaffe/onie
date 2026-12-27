@@ -315,7 +315,7 @@ The earlier demo cold boot preceded identity provisioning.
 
 With only WAN connected, tests/links --cycle-wan --wan-only negotiated
 1000 Mb/s full duplex in all three rounds. All three pings returned
-before and after cycling WAN. LAN3 and LAN4 still need gigabit peers.
+before and after cycling WAN. LAN3 and LAN4 had no peers in this run.
 
 Separate tests in RAM on the board used loop devices with synthetic
 partition metadata. Blank and CRC-damaged records fell back to the WAN
@@ -337,8 +337,17 @@ WAN host succeeded. The hashes from tests/sd-state matched the warm
 boot for all five files.
 
 We booted previous.itb (934908f5db18) in recovery without changing
-the saved boot mode. tests/links --lan34 timed out.
+the saved boot mode. The first tests/links --lan34 run timed out.
 Checking all four ports showed carrier only on lan0 and lan1. With
 that pair selected, tests/links passed three rounds at 1000 Mb/s
 full duplex on WAN, lan0 and lan1. WAN returned three of three pings
 before and after the test. Kernel taint stayed zero.
+
+After moving the two peer cables to the other LAN jacks, carrier
+moved to lan2 and lan3. On the same recovery boot, tests/links --lan34
+passed all three rounds at 1000 Mb/s full duplex on WAN, lan2 and
+lan3. The WAN host answered all three pings before and after the
+test. Kernel taint stayed zero. All four LAN ports returned to the
+down state without IP addresses. The ONIE-TLV partition still matched
+the backup. These checks covered link negotiation on each LAN pair.
+They did not measure LAN throughput or exercise all four LANs at once.
