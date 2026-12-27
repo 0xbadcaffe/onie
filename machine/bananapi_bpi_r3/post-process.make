@@ -39,9 +39,13 @@ $(R3_BOOT): $(MACHINEDIR)/boot.cmd | $(TREE_STAMP)
 	$(Q) mkimage -A arm64 -T script -C none -n 'BPI-R3 ONIE' -d $< $@
 
 $(IMAGE_BIN_STAMP): $(R3_BOOT)
-UPDATER_IMAGE_PARTS = $(UPDATER_ITB) $(MBUILDDIR)/onie.sha256
-$(MBUILDDIR)/onie.sha256: $(UPDATER_ITB)
+# The running rescue FIT may predate guarded boots. The updater must
+# carry its own storage code to preserve a working previous.itb.
+R3_STORAGE = $(MACHINEDIR)/rootconf/sysroot-lib-onie/r3-storage
+UPDATER_IMAGE_PARTS = $(UPDATER_ITB) $(MBUILDDIR)/onie.sha256 $(R3_STORAGE)
+$(MBUILDDIR)/onie.sha256: $(UPDATER_ITB) $(R3_STORAGE) $(MACHINEDIR)/post-process.make
 	$(Q) cd $(MBUILDDIR) && sha256sum onie.itb > $@
+	$(Q) cd $(dir $(R3_STORAGE)) && sha256sum r3-storage >> $@
 $(IMAGE_UPDATER_STAMP): $(MBUILDDIR)/onie.sha256 $(MACHINEDIR)/installer/install-platform
 
 # The in-tree demo uses the same DT and RAM layout as the ONIE kernel.
