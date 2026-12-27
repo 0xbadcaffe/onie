@@ -1,0 +1,80 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Run from serial in rescue. The default pair is physical LAN1 and LAN2.
+# Pass --cycle-wan only on a dedicated bench with a serial console.
+set -eu
+[ "$(onie-sysinfo -p)" = arm64-bananapi_bpi_r3-r0 ]
+grep -qw 'boot_reason=rescue' /proc/cmdline
+[ "$(cat /proc/sys/kernel/tainted)" = 0 ]
+for p in wan lan0 lan1 lan2 lan3; do
+    [ -d "/sys/class/net/$p" ]
+done
+cycle_wan=no
+if [ "${1:-}" = --cycle-wan ]; then
+    [ "$(cat /sys/class/net/wan/carrier)" = 1 ]
+    cycle_wan=yes
+    shift
+fi
+# Use only fixed DSA port names. Never cycle a caller-supplied interface.
+case "$*" in
+    "") set -- lan0 lan1 ;;
+    --lan34) set -- lan2 lan3 ;;
+    --all) set -- lan0 lan1 lan2 lan3 ;;
+    --wan-only) set -- ;;
+    *) echo "Usage: $0 [--cycle-wan] [--lan34|--all|--wan-only]" >&2; exit 2 ;;
+esac
+[ "$(dmesg | grep -c 'MT7531 PHY.*irq=POLL')" = 5 ]
+if grep -q mt7530 /proc/interrupts; then exit 1; fi
+for p in "$@"; do
+    flags=$(cat "/sys/class/net/$p/flags")
+    [ $((flags & 1)) -eq 0 ]
+    ! ip addr show dev "$p" | grep -q 'inet' || exit 1
+done
+# Some ONIE builds omit the IPv6 module. Suppress link-local autoconfig
+# for the duration of this test only when the stack is present.
+v6=/proc/sys/net/ipv6/conf
+restore_ipv6=
+cleanup()
+{
+    if [ "$cycle_wan" = yes ]; then ip link set wan up; fi
+    for p in "$@"; do ip link set "$p" down; done
+    for p in $restore_ipv6; do echo 0 >"$v6/$p/disable_ipv6"; done
+}
+trap 'cleanup "$@"' EXIT
+trap 'exit 1' HUP INT TERM
+if [ -d "$v6" ]; then
+    for p in "$@"; do
+        if [ "$(cat "$v6/$p/disable_ipv6")" = 0 ]; then
+            restore_ipv6="$restore_ipv6 $p"
+            echo 1 >"$v6/$p/disable_ipv6"
+        fi
+    done
+fi
+for round in 1 2 3; do
+    if [ "$cycle_wan" = yes ]; then
+        ip link set wan down
+        sleep 2
+        ip link set wan up
+    fi
+    for p in "$@"; do ip link set "$p" up; done
+    for p in wan "$@"; do
+        count=0
+        base=/sys/class/net/$p
+        while [ "$(cat "$base/carrier")" != 1 ]; do
+            count=$((count+1))
+            [ "$count" -le 15 ] || exit 1
+            sleep 1
+        done
+        speed=$(cat "$base/speed")
+        duplex=$(cat "$base/duplex")
+        echo "round $round $p $speed $duplex"
+        [ "$speed" = 1000 ] && [ "$duplex" = full ] || exit 1
+    done
+    for p in "$@"; do ip link set "$p" down; done
+    sleep 2
+    [ "$(cat /proc/sys/kernel/tainted)" = 0 ]
+done
+if dmesg | grep -E 'Oops:|BUG:|WARNING:|Call trace:|unhandled irq|exited with irqs disabled'; then
+    exit 1
+fi
+echo "PASS linked copper ports and clean kernel: wan${*:+ $*}"
