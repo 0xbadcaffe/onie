@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0
+network_driver_platform_pre_init()
+{
+    # Only the DSA user port is addressed. Keep the CPU link unnumbered.
+    if [ -f /proc/sys/net/ipv6/conf/eth0/disable_ipv6 ]; then
+        echo 1 >/proc/sys/net/ipv6/conf/eth0/disable_ipv6
+    fi
+    ip link set dev eth0 up
+}

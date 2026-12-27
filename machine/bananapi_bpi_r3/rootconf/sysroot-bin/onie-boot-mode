@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+. /lib/onie/r3-storage
+
+r3_get_mode()
+{
+    case "$(cat "${dir:?}/mode")" in
+        x) echo uninstall ;;
+        nos) echo none ;;
+        *) cat "${dir:?}/mode" ;;
+    esac
+}
+
+case "$1" in
+    -g) r3_on_sd ro r3_get_mode ;;
+    -o)
+        case "$2" in
+            install|update|rescue) r3_on_sd rw r3_mode "$2" ;;
+            uninstall) r3_on_sd rw r3_mode x ;;
+            none) r3_on_sd rw r3_default ;;
+            *) exit 1 ;;
+        esac ;;
+    *) echo 'Usage: onie-boot-mode -g | -o install|rescue|update|uninstall|none' >&2; exit 1 ;;
+esac

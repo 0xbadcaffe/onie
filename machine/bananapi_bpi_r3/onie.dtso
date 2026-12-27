@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-2.0
+/dts-v1/;
+/plugin/;
+
+/*
+ * Keep the CPU port and every copper PHY, including LAN ports which
+ * ONIE leaves administratively down. They share the MT7531 interrupt.
+ * Neither SFP cage nor the other expansion buses are used for discovery.
+ */
+&port5 { status = "disabled"; };
+&gmac1 { status = "disabled"; };
+&pcie { status = "disabled"; };
+&wifi { status = "disabled"; };
+&ssusb { status = "disabled"; };
+&spi0 { status = "disabled"; };
+&spi1 { status = "disabled"; };

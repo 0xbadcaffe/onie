@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Partition image only. Never open a host block device.
+set -eu
+fit="$2/$1.itb"
+script="$2/../$1/boot.scr"
+image=$5
+[ -f "$fit" ] && [ -f "$script" ] && [ "$(stat -c %s "$fit")" -lt 67108864 ] || exit 1
+tmp=$(mktemp "$image.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+truncate -s 256M "$tmp"
+mkfs.vfat -F 32 -n ONIE-R3 "$tmp"
+mcopy -i "$tmp" "$script" ::boot.scr
+mcopy -i "$tmp" "$fit" ::onie.itb
+printf 'install\n' | mcopy -i "$tmp" - ::mode
+mv "$tmp" "$image"
