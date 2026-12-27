@@ -67,6 +67,10 @@ losetup "$identity" "$work/tlv.img" || { identity=; exit 1; }
 mknod "$root/dev/mmcblk0p5" b 7 "${boot#/dev/loop}"
 mknod "$root/dev/mmcblk0p6" b 7 "${identity#/dev/loop}"
 chroot "$root" /bin/sh -e <<'JAIL'
+# A freshly unpacked initramfs has no generated machine.conf.
+# Run the same early boot hook before evaluating interface selection.
+/etc/rcS.d/S05gen-config.sh start
+[ "$(onie-sysinfo -p)" = arm64-bananapi_bpi_r3-r0 ]
 . /lib/onie/functions
 . /lib/onie/discover-arch
 [ "$(skip_parts_arch)" = mmcblk0 ]
