@@ -323,3 +323,22 @@ address and an unknown serial without modifying the record. Filling the
 test FAT volume made staging fail. Both ONIE images, the demo and the
 mode file matched after remount. Retrying with partial staging files
 succeeded. This did not simulate a power cut during an SD write.
+
+Cold boot with provisioned identity, 2026-12-27
+-----------------------------------------------
+
+BL2 reported a cold boot with WAN and two LAN peers attached. The
+serial watcher interrupted the A/B menu and selected entry 5 using a
+temporary three-second default. The demo booted from microSD. Its
+entire ONIE-TLV partition matched the provisioned backup byte for
+byte. The CRC32, serial, base MAC and WAN address passed readback.
+The demo obtained its reserved DHCP lease. All three pings to the
+WAN host succeeded. The hashes from tests/sd-state matched the warm
+boot for all five files.
+
+We booted previous.itb (934908f5db18) in recovery without changing
+the saved boot mode. tests/links --lan34 timed out.
+Checking all four ports showed carrier only on lan0 and lan1. With
+that pair selected, tests/links passed three rounds at 1000 Mb/s
+full duplex on WAN, lan0 and lan1. WAN returned three of three pings
+before and after the test. Kernel taint stayed zero.
