@@ -16,7 +16,7 @@ of a checkout owned by the build user, run
 The tree selects the armv8a toolchain and kernel versions. No external
 SDK, proprietary board files or separately built NOS are required.
 The board must already boot from microSD to U-Boot with MMC, FIT,
-script, FAT, itest and bootm support. Keep serial connected at 115200
+script, fatload, fatsize, fatwrite, mw, itest, iminfo and bootm support. Keep serial connected at 115200
 8N1. The image leaves the boot firmware and its environment alone.
 
 Artifacts in build/images
@@ -162,8 +162,34 @@ A normal rescue boot restores the default selection. Uninstall removes
 only the managed NOS FIT and returns to install mode. It does not
 sanitize media. The updater checks the new payload, keeps previous.itb
 and selects the default boot mode. FAT updates are not power-fail atomic.
-If the new kernel fails after handoff, interrupt boot and use TFTP
-rescue or boot previous.itb manually with the rescue bootargs above.
+
+Recovery after handoff
+----------------------
+
+A fresh image has no backup. Once an update has saved previous.itb,
+boot.scr writes and reads back a one-byte r3.try file before starting
+the primary ONIE kernel. A normal NOS boot does not arm the marker.
+After network initialization and before discovery, ONIE checks the
+SD layout, WAN device, kernel taint and discovery programs. No DHCP
+lease is required. Only a healthy primary clears the marker. If this
+check fails, automatic discovery and uninstall stay disabled.
+
+A panic requests a reset after ten seconds. On the next SD selection
+an outstanding marker overrides every mode, including uninstall, and
+boots previous.itb in rescue. A failure to arm the marker also selects
+recovery. A hard hang may still need an external reset. The test card
+keeps its A/B default, so choose the SD entry again after reset. An
+appliance must select the SD entry by default for unattended fallback.
+
+In recovery, use onie-self-update with a trusted updater from this
+revision. It carries its own storage helper, keeps the working backup
+and removes the marker only after staging the replacement and mode.
+An earlier updater may overwrite the backup. Do not clear r3.try by
+hand to repeat a failed operation. Firmware, the saved environment and
+boot.scr are outside the updater. Existing cards need the new boot.scr
+and matching ONIE userspace to enable the guard. Test on a spare boot
+volume first. For missing or damaged images use TFTP rescue or boot
+the backup manually.
 
     setenv bootargs console=ttyS0,115200n8 dhcp=wan boot_env=recovery boot_reason=rescue
     mmc dev 0 && fatload mmc 0:5 0x58000000 previous.itb 0x4000000 && iminfo 0x58000000 && bootm 0x58000000#bananapi_bpi_r3
@@ -189,10 +215,24 @@ To renegotiate WAN too, put --cycle-wan before the selection flag.
 Check connectivity to the provisioning host before and after. A WAN-only
 pass gives no evidence of carrier or speed on any LAN port.
 
+To test the panic path on the build host after make all, run
+
+    machine/bananapi_bpi_r3/tests/boot-recovery
+
+Use qemu-system-aarch64, u-boot-qemu, u-boot-tools, dosfstools,
+mtools, cpio, xz and python3-pexpect. Override UBOOT for another path
+to the QEMU arm64 U-Boot binary. The test runs the board kernel on
+virt using a virtual DT, serial console and FAT disk. A primary FIT
+with an empty initramfs must panic and reset. The harness selects the
+same script again and waits for the backup ONIE rescue shell. No
+MediaTek network device or physical SD is present in this test.
+
 For storage tests without persisting anything, copy the two installer
 archives, gzip -c output of the .bin named onie-bananapi_bpi_r3-r0.bin.gz
 and tests/ram-lifecycle to a directory under /tmp in RAM rescue. Run
-sh ram-lifecycle there. The test uses actual archives on two loop
+sh ram-lifecycle there. To test a new trusted userspace on an older
+rescue kernel, also copy bananapi_bpi_r3-r0.initrd and run
+sh ram-lifecycle --candidate. The test uses actual archives on two loop
 devices in a chroot with synthetic partition metadata. It cannot prove
 persistent SD boot, U-Boot handoff, cold boot or power-loss recovery.
 

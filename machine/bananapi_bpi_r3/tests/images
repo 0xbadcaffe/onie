@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0
 # Run from build-config in the Debian ONIE builder.
 set -euo pipefail
+machine=$(realpath "$(dirname "$0")/..")
 image=$(realpath "${1:-../build/images}")
 name=bananapi_bpi_r3-r0
 platform=arm64-$name
@@ -47,6 +48,9 @@ for role in "$name" "demo-$platform"; do
         cmp ramdisk "$image/$name.initrd"
         grep -Eq '^(\./)?etc/rc3.d/S50discover.sh$' manifest
         grep -Eq '^(\./)?bin/onie-uninstaller$' manifest
+        grep -Eq '^(\./)?etc/init.d/r3-discover.sh$' manifest
+        xz -dc ramdisk | cpio --quiet -itv > listing
+        grep -F 'S50discover.sh -> ../init.d/r3-discover.sh' listing
     else
         ! grep -Eq '^(\./)?etc/rc3.d/S50discover.sh$' manifest || exit 1
     fi
@@ -57,6 +61,9 @@ test "$(mtype -i "$volume" ::mode)" = install
 mtype -i "$volume" ::onie.itb | cmp - "$image/$name.itb"
 mtype -i "$volume" ::boot.scr >boot.scr
 dumpimage -l boot.scr | grep 'BPI-R3 ONIE'
+dumpimage -T script -p 0 -o script boot.scr
+grep -q 'r3_trial=1' script
+grep -q 'panic=10' script
 for kind in installer updater; do
     archive=$image/onie-$kind-$platform
     mkdir "$kind"
@@ -67,5 +74,6 @@ cd updater/installer
 test -r install-platform
 tar -xJf onie-update.tar.xz
 sha256sum -c onie.sha256
+cmp r3-storage "$machine/rootconf/sysroot-lib-onie/r3-storage"
 cmp onie.itb "$image/$name.itb"
 echo "BPI-R3 FITs, SD volume, NOS installer and ONIE updater verified"
