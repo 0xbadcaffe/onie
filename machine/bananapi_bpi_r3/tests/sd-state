@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Inspect a settled SD boot from the demo or ONIE rescue. No mode changes.
+set -eu
+case "$*" in
+    "nos installed"|"rescue installed") mode=none; present=yes ;;
+    "rescue empty") mode=install; present=no ;;
+    *) echo "Usage: $0 {nos installed|rescue installed|rescue empty}" >&2; exit 2 ;;
+esac
+
+[ "$(onie-sysinfo -p)" = arm64-bananapi_bpi_r3-r0 ]
+grep -qw boot_env=sd /proc/cmdline
+grep -qw "boot_reason=$1" /proc/cmdline
+[ "$(cat /proc/sys/kernel/tainted)" = 0 ]
+[ "$(onie-boot-mode -g)" = "$mode" ]
+[ "$(onie-nos-mode -g)" = "$present" ]
+
+. /lib/onie/r3-storage
+report_files()
+{
+    (
+        cd "${dir:?}" || exit 1
+        set -- boot.scr onie.itb mode
+        if [ "$present" = yes ]; then
+            set -- "$@" nos.itb
+        else
+            [ ! -e nos.itb ] || exit 1
+        fi
+        if [ -e previous.itb ]; then set -- "$@" previous.itb; fi
+        sha256sum "$@"
+    )
+}
+
+r3_on_sd ro report_files
+if grep -q '^/dev/mmcblk0p5 ' /proc/mounts; then exit 1; fi
+echo "PASS SD boot=$1 next=$mode installed=$present"
