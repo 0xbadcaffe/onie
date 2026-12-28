@@ -1,0 +1,210 @@
+BPI-R3 validation history
+=========================
+
+The physical results below apply to the recorded Linux 6.18.67 builds.
+They predate the fixed trial slot and the Linux 6.18.71 refresh.
+Historical commit IDs refer to the original bring-up and review branches.
+
+Board results, 2026-12-25
+-------------------------
+
+Built 46a490768233 from onie-modernization-2026 (dc148c1d8ab2) with
+the Debian 13 builder, ONIE GCC 14.4.0, glibc 2.44 and Linux 6.18.67.
+tests/images passed for both FITs, the FAT image and both archives.
+SHA-256 of the FITs transferred over TFTP and checked in U-Boot
+
+    ONIE  bf394d73b583679f27fcb4fd9ac8e0b6278a0c1f496e33ec4f1a769307174032
+    Demo  6608b233cc884080bef632e2f2d0285be8a74a47d6609c31965aa7c30f59d1d5
+
+One BPI-R3 used its existing U-Boot 2024.10. WAN, LAN1 and LAN2
+remained connected. Both images booted from RAM. The demo recovered
+WAN after restarting negotiation and cycling the interface. ONIE
+booted once with a static address and once with DHCP. On each boot
+tests/links --cycle-wan passed all three rounds at 1000 Mb/s full
+duplex on each connected port. WAN ping passed before and after.
+All five PHYs reported polling. Kernel taint stayed zero.
+
+tests/ram-lifecycle passed on the board. A separate chroot run of
+discover and exec_installer used a dedicated WAN server, first with
+a static URL and then DHCPv4 option 114. Both the demo installer and
+ONIE updater arrived over HTTP and matched the build byte for byte.
+The harness supplied the boot arguments and partition metadata,
+isolated syslog and recorded reboot requests in place of resetting
+the board. Only RAM loop devices were writable in these tests.
+
+The existing card was refused as expected. SHA-256 matched before
+and after for all eight partitions and both GPT regions. LAN3 and
+LAN4 had no peers.
+
+Dedicated microSD results, 2026-12-26
+-------------------------------------
+
+On a BPI-R3 with U-Boot 2024.10 and a 32 GB card, the fifth menu
+entry loaded boot.scr. The original four entries and default stayed
+in place. Each boot used an explicit SD selection. WAN was on an
+isolated provisioning link with DHCPv4 option 114 and HTTP.
+
+  * Installed the in-tree demo via discovery. Rebooted into the demo,
+    requested rescue and verified the next SD boot returned to the demo.
+  * Updated ONIE from 46a490768233 to 934908f5db18 via discovery.
+    Checked the primary, backup and unchanged NOS against the builds.
+    Booted the updated rescue and ran tests/ram-lifecycle, including
+    rejection of truncated FITs on loop devices.
+  * Booted previous.itb manually in recovery. Verified the running
+    storage helper against the old source. Reinstalled the original
+    ONIE FIT with its updater over WAN. The two ONIE hashes exchanged
+    places and the demo still booted.
+  * Requested uninstall from the demo. U-Boot showed install mode and
+    no nos.itb. Discovery installed the rebuilt demo. Selected entry 5
+    using the menu keys and verified the demo with tests/sd-state.
+  * Power-cycled the board after reinstall. BL2 reported a cold boot.
+    The serial watcher interrupted the default menu and ran onie_sd.
+    The demo booted with boot_env=sd and boot_reason=nos, acquired a
+    WAN DHCP lease and passed tests/sd-state. The hashes of boot.scr,
+    mode, onie.itb, previous.itb and nos.itb matched the warm boot.
+
+SHA-256 for the second build
+
+    ONIE  548b02a5b4444750031792e46d2159678e923e208f5cd712d73a276d315cdde7
+    Demo  2e1d9094cdb92b928dd2fb76aa12f3530c4fd3d228c5fd4929facb34f6a1cb3b
+
+During readback after the first update, U-Boot once reported no
+partition table and mmc_init returned -95. The next reads succeeded
+without a repair. The primary GPT, BL2, factory area, FIP, raw TLV,
+boot script and original test FITs matched the pre-test hashes.
+Both environment copies matched the snapshot after adding entry 5.
+Power interruption during writes was not tested.
+
+Separately, the standalone OpenWrt 25.12.7 installer verified the
+production FIT and refused this card because it lacks an enrolled
+raw production slot. Its RAM test read back all 12,320,772 bytes and
+ran the OpenWrt shell and UCI in a chroot. This did not install or
+boot OpenWrt from the ONIE FAT volume.
+
+SD identity checks, 2026-12-26
+------------------------------
+
+A 32 GB test card had a verified blank ONIE-TLV partition. After backing
+it up, we used onie-syseeprom in SD rescue to set a lab serial, one
+locally administered unicast MAC, product and platform. An independent
+readback checked the TlvInfo length, fields and CRC32. Only the first
+84 bytes contained data.
+
+The DHCP server on the isolated WAN link offered a lease only to that
+MAC. U-Boot used a different address. ONIE rescue and the demo reported
+the provisioned identity, received a lease on WAN and each returned
+three of three pings. The read-only check rejected a different serial,
+a different MAC, a multicast address and an all-zero address.
+
+We updated ONIE from 46a490768233 to 934908f5db18 and restored the
+original version using its updater. The complete identity partition
+matched after each operation. The boot script, original demo, primary
+and backup images, original A/B entries and both saved environment
+copies matched the initial state after restoration. A three-second
+menu timeout selected entry 5 with a temporary default. The saved
+default remained entry 1. These identity tests used software restarts.
+The earlier demo cold boot preceded identity provisioning.
+
+With only WAN connected, tests/links --cycle-wan --wan-only negotiated
+1000 Mb/s full duplex in all three rounds. All three pings returned
+before and after cycling WAN. LAN3 and LAN4 had no peers in this run.
+
+Separate tests in RAM on the board used loop devices with synthetic
+partition metadata. Blank and CRC-damaged records fell back to the WAN
+address and an unknown serial without modifying the record. Filling the
+test FAT volume made staging fail. Both ONIE images, the demo and the
+mode file matched after remount. Retrying with partial staging files
+succeeded. This did not simulate a power cut during an SD write.
+
+Cold boot with provisioned identity, 2026-12-27
+-----------------------------------------------
+
+BL2 reported a cold boot with WAN and two LAN peers attached. The
+serial watcher interrupted the A/B menu and selected entry 5 using a
+temporary three-second default. The demo booted from microSD. Its
+entire ONIE-TLV partition matched the provisioned backup byte for
+byte. The CRC32, serial, base MAC and WAN address passed readback.
+The demo obtained its reserved DHCP lease. All three pings to the
+WAN host succeeded. The hashes from tests/sd-state matched the warm
+boot for all five files.
+
+We booted previous.itb (934908f5db18) in recovery without changing
+the saved boot mode. The first tests/links --lan34 run timed out.
+Checking all four ports showed carrier only on lan0 and lan1. With
+that pair selected, tests/links passed three rounds at 1000 Mb/s
+full duplex on WAN, lan0 and lan1. WAN returned three of three pings
+before and after the test. Kernel taint stayed zero.
+
+After moving the two peer cables to the other LAN jacks, carrier
+moved to lan2 and lan3. On the same recovery boot, tests/links --lan34
+passed all three rounds at 1000 Mb/s full duplex on WAN, lan2 and
+lan3. The WAN host answered all three pings before and after the
+test. Kernel taint stayed zero. All four LAN ports returned to the
+down state without IP addresses. The ONIE-TLV partition still matched
+the backup. These checks covered link negotiation on each LAN pair.
+They did not measure LAN throughput or exercise all four LANs at once.
+
+Guarded recovery checks, 2026-12-27
+-----------------------------------
+
+Built 34dff7cdb995 in a clean checkout with the Debian 13 ONIE
+builder. The only build inputs restored from cache were downloads
+and the ONIE GCC 14.4.0 toolchain. Linux 6.18.67, packages and both
+images were rebuilt. tests/images verified both FITs, the boot
+volume and both installer archives, including the updater's copy
+of r3-storage. ONIE FIT SHA-256
+
+    dbd2c81f6543b56327012045e1b40be7808f87331c578b62fe4d4477f1bf50c4
+
+On QEMU virt, tests/boot-recovery observed the primary kernel panic,
+the ten-second reset and the backup rescue shell after reselecting
+the same U-Boot entry. The marker survived and the backup matched.
+The separate qemu_armv8a build used the same shared code at 58199e3ee29d
+and its pinned Linux 5.4.86. The upstream ARM64 ISO boot test passed.
+The guest reported the expected platform, serial, MAC and vendor ID.
+The sysinfo checks covered environment, board and architecture hook
+precedence, missing hooks and a same-named executable on PATH.
+
+On the BPI-R3, the first RAM test missed the startup step that creates
+machine.conf. After running S05gen-config.sh in the test root, the
+same images passed tests/ram-lifecycle --candidate. The running rescue
+kernel used the new userspace on RAM loop devices. Simulated taint
+kept the marker and stopped discovery. A healthy startup cleared it.
+Repair of damaged and missing primaries preserved the backup. Full
+volume rejection, retry, install, rescue, update, uninstall and TLV
+checks passed. The SD boot volume, both saved environment copies and
+identity partition matched their pre-test hashes.
+
+Physical microSD recovery, 2026-12-28
+-------------------------------------
+
+On the BPI-R3 with U-Boot 2024.10, we used boot.scr and the ONIE
+FIT from the build above. We kept the installed demo and a working
+previous.itb from 934908f5db18. The serial harness selected the SD
+entry (5) for each trial. The saved A/B default remained entry 1.
+
+The healthy primary cleared r3.try. To exercise failure after bootm,
+we used make-fit with the same kernel and final SD device tree
+(extracted from the FIT with dumpimage -T flat_dt -p 1) and the
+empty initramfs from tests/boot-recovery. The first capture missed
+the panic. A repeat captured the full sequence on serial.
+
+    Kernel panic - not syncing: VFS: Unable to mount root fs ...
+    Rebooting in 10 seconds..
+    Unconfirmed ONIE boot - selecting recovery
+    discover: Rescue mode detected.  Installer disabled.
+
+After reset, U-Boot read a single byte (0x54) from r3.try. Selecting
+the SD entry booted previous.itb in rescue and kept the marker.
+The older rescue ran onie-self-update with the new updater. U-Boot
+verified the replacement FIT, unchanged backup, boot script, demo
+and mode by SHA-256. The marker was gone. The demo booted normally,
+then its rescue command returned to the repaired primary. The WAN
+link, TLV identity and kernel taint checks passed.
+
+After restoring the test card and rebooting into the original rescue,
+the full boot volume, both saved environment copies and the identity
+partition matched their original SHA-256 hashes. The original FAT
+free-space count was stale and was left unchanged. This run covered
+software resets. It did not test a cold boot with a pending marker,
+loss of power during a write or recovery from a hard hang.
