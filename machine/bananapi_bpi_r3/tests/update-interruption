@@ -1,0 +1,99 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Stop the VM at the two sync boundaries around ONIE replacement.
+# fsck only operates on private regular files in the temporary directory.
+set -euo pipefail
+machine=$(realpath "$(dirname "$0")/..")
+images=$(realpath "${1:-$machine/../../build/images}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+name=bananapi_bpi_r3-r0
+cp "$images/$name.itb" next.itb
+fdtput -t s next.itb / description "BPI-R3 test update"
+"$machine/verify-fit" next.itb
+! cmp -s next.itb "$images/$name.itb" || exit 1
+sha256sum next.itb >next.sum
+
+cat >interrupt <<'GUEST'
+set -eu
+. /lib/onie/r3-storage
+dir=/mnt
+[ "$(cat /sys/block/$card/size)" = 524288 ]
+[ "$(cat /sys/block/$card/ro)" = 0 ]
+mount -t vfat "/dev/$card" "$dir"
+read -r digest filename <next.sum
+# Pause immediately after each real sync, before the next mutation.
+sync()
+{
+    command sync || return 1
+    if { [ "$cut" = backup ] && [ -s "$dir/new.tmp" ]; } ||
+       { [ "$cut" = primary ] && [ ! -e "$dir/new.tmp" ]; }; then
+        echo "STOP after $cut"
+        sleep 300
+        exit 1
+    fi
+}
+r3_update "$filename" "$digest"
+echo "Missed interruption point"
+GUEST
+tar cf payload.tar interrupt next.itb next.sum
+for cut in backup primary; do
+    cp --sparse=always "$images/onie-$name.bin" card.img
+    test -f card.img
+    fsck.fat -n card.img
+    python3 - "$images/$name" "$cut" <<'PY'
+import pexpect
+import sys
+
+image, cut = sys.argv[1:]
+guest = pexpect.spawn("qemu-system-aarch64", [
+    "-machine", "virt", "-cpu", "cortex-a57", "-m", "768",
+    "-kernel", image + ".vmlinuz", "-initrd", image + ".initrd",
+    "-append", "console=ttyAMA0 boot_reason=rescue boot_env=sd r3_fixed=1",
+    "-drive", "if=none,id=card,file=card.img,format=raw",
+    "-device", "virtio-blk-device,drive=card",
+    "-drive", "if=none,id=f,file=payload.tar,format=raw,readonly=on",
+    "-device", "virtio-blk-device,drive=f",
+    "-nographic", "-monitor", "none", "-net", "none", "-no-reboot"
+], encoding="utf-8", codec_errors="replace", timeout=240)
+guest.logfile_read = sys.stdout
+try:
+    guest.expect_exact("activate this console")
+    guest.sendline("")
+    guest.expect_exact("ONIE:~ # ")
+    guest.sendline("cd /tmp")
+    guest.expect_exact("ONIE:/tmp # ")
+    guest.sendline("if [ $(cat /sys/block/vda/ro) = 1 ]; then "
+                   "src=vda; card=vdb; else src=vdb; card=vda; fi")
+    guest.expect_exact("ONIE:/tmp # ")
+    guest.sendline(f'tar xf /dev/$src && cut={cut} card=$card sh interrupt')
+    if guest.expect_exact(["STOP after " + cut, "ONIE:/tmp # "]) != 0:
+        raise SystemExit("Guest failed before the requested sync")
+    guest.kill(9)
+finally:
+    guest.close(force=True)
+PY
+    # An unclean disconnect can leave the FAT dirty flag set. Check all
+    # payloads before and after clearing it, including the staged file.
+    check_files() {
+        mtype -i card.img ::previous.itb | cmp - "$images/$name.itb"
+        if [[ $cut == backup ]]; then
+            mtype -i card.img ::onie.itb | cmp - "$images/$name.itb"
+            mtype -i card.img ::new.tmp | cmp - next.itb
+        else
+            mtype -i card.img ::onie.itb | cmp - next.itb
+        fi
+        test "$(mtype -i card.img ::mode)" = install
+        test "$(mtype -i card.img ::r3.try)" = C
+    }
+    check_files
+    if ! fsck.fat -n card.img >check.log; then
+        cat check.log
+        grep -q 'Dirty bit is set' check.log
+        fsck.fat -a card.img || test "$?" = 1
+    fi
+    fsck.fat -n card.img
+    check_files
+    echo "PASS VM termination after $cut sync"
+done
