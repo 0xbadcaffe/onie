@@ -422,5 +422,38 @@ kept the marker and stopped discovery. A healthy startup cleared it.
 Repair of damaged and missing primaries preserved the backup. Full
 volume rejection, retry, install, rescue, update, uninstall and TLV
 checks passed. The SD boot volume, both saved environment copies and
-identity partition matched their pre-test hashes. The new boot script
-has not been exercised on physical SD or through a power cut.
+identity partition matched their pre-test hashes.
+
+Physical microSD recovery, 2026-12-28
+-------------------------------------
+
+On the BPI-R3 with U-Boot 2024.10, we used boot.scr and the ONIE
+FIT from the build above. We kept the installed demo and a working
+previous.itb from 934908f5db18. The serial harness selected the SD
+entry (5) for each trial. The saved A/B default remained entry 1.
+
+The healthy primary cleared r3.try. To exercise failure after bootm,
+we used make-fit with the same kernel and final SD device tree
+(extracted from the FIT with dumpimage -T flat_dt -p 1) and the
+empty initramfs from tests/boot-recovery. The first capture missed
+the panic. A repeat captured the full sequence on serial.
+
+    Kernel panic - not syncing: VFS: Unable to mount root fs ...
+    Rebooting in 10 seconds..
+    Unconfirmed ONIE boot - selecting recovery
+    discover: Rescue mode detected.  Installer disabled.
+
+After reset, U-Boot read a single byte (0x54) from r3.try. Selecting
+the SD entry booted previous.itb in rescue and kept the marker.
+The older rescue ran onie-self-update with the new updater. U-Boot
+verified the replacement FIT, unchanged backup, boot script, demo
+and mode by SHA-256. The marker was gone. The demo booted normally,
+then its rescue command returned to the repaired primary. The WAN
+link, TLV identity and kernel taint checks passed.
+
+After restoring the test card and rebooting into the original rescue,
+the full boot volume, both saved environment copies and the identity
+partition matched their original SHA-256 hashes. The original FAT
+free-space count was stale and was left unchanged. This run covered
+software resets. It did not test a cold boot with a pending marker,
+loss of power during a write or recovery from a hard hang.
