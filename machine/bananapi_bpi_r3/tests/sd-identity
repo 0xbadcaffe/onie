@@ -36,6 +36,7 @@ esac
 echo "$report" | grep -Fxq 'Checksum is valid.' || fail "bad checksum"
 [ "$(onie-syseeprom -g 0x21)" = BPI-R3 ] || fail "wrong product"
 [ "$(onie-syseeprom -g 0x28)" = "$platform" ] || fail "wrong platform TLV"
+[ "$(onie-syseeprom -g 0x2a)" -gt 0 ] || fail "no allocated MAC addresses"
 [ "$(onie-syseeprom -g 0x23)" = "$1" ] || fail "serial TLV mismatch"
 [ "$(onie-sysinfo -s)" = "$1" ] || fail "sysinfo serial mismatch"
 [ "$(lower "$(onie-syseeprom -g 0x24)")" = "$mac" ] || fail "MAC TLV mismatch"

@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0
+# The identity is on removable media. Do not apply another platform's
+# CRC-valid record or use a multicast/zero address on the WAN socket.
+r3_identity()
+{
+    [ -b /dev/onie-tlv ] &&
+        [ "$(onie-syseeprom -g 0x21 2>/dev/null)" = BPI-R3 ] &&
+        [ "$(onie-syseeprom -g 0x28 2>/dev/null)" = arm64-bananapi_bpi_r3-r0 ]
+}
+
 get_serial_num_platform()
 {
-    local value
-    [ -b /dev/onie-tlv ] && value=$(onie-syseeprom -g 0x23 2>/dev/null) &&
-        printf '%s\n' "$value"
+    r3_identity && onie-syseeprom -g 0x23 2>/dev/null
 }
 
 get_part_num_platform()
@@ -14,9 +21,12 @@ get_part_num_platform()
 get_ethaddr_platform()
 {
     local mac
-    if [ -b /dev/onie-tlv ] && mac=$(onie-syseeprom -g 0x24 2>/dev/null); then
+    if r3_identity && [ "$(onie-syseeprom -g 0x2a 2>/dev/null)" -gt 0 ] 2>/dev/null &&
+        mac=$(onie-syseeprom -g 0x24 2>/dev/null) &&
+        [ "$mac" != 00:00:00:00:00:00 ] &&
+        echo "$mac" | grep -Eq '^[[:xdigit:]][02468aAcCeE](:[[:xdigit:]]{2}){5}$'; then
         printf '%s\n' "$mac"
-    else
+    elif [ -r /sys/class/net/wan/address ]; then
         cat /sys/class/net/wan/address
     fi
 }
