@@ -716,6 +716,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # Reuse the native armv8a toolchain for the board on fork topic branches.
+      - name: Build and check Banana Pi BPI-R3 images
+        if: github.event.repository.fork && startsWith(github.ref, 'refs/heads/bananapi/')
+        run: |
+          docker run --rm -v "${PWD}:/onie" -w /onie/build-config onie-build-env \
+            bash -ec 'make -j"$(nproc)" MACHINE=bananapi_bpi_r3 all
+                      ../machine/bananapi_bpi_r3/tests/images'
+
   # Boot the qemu_armv8a recovery ISO under qemu-system-aarch64 + AAVMF and
   # assert ONIE reaches its userspace.  See emulation/ci-boot-test-armv8a.sh.
   boot-test-armv8a:
