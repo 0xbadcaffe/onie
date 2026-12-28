@@ -2,7 +2,7 @@
 # The arm64 kernel's 'all' target also builds the upstream SD overlay.
 R3_DTS = $(LINUX_BOOTDIR)/dts/mediatek
 R3_DTB = $(MBUILDDIR)/board.dtb
-R3_FIT_DEPS = $(R3_DTB) $(MACHINEDIR)/fit.its $(MACHINEDIR)/make-fit
+R3_FIT_DEPS = $(R3_DTB) $(MACHINEDIR)/fit.its $(MACHINEDIR)/make-fit $(MACHINEDIR)/verify-fit
 R3_BOOT = $(MBUILDDIR)/boot.scr
 R3_DEMO = $(IMAGEDIR)/demo-$(PLATFORM).itb
 R3_INSTALLER = $(IMAGEDIR)/onie-installer-$(PLATFORM)
@@ -52,8 +52,11 @@ $(IMAGE_UPDATER_STAMP): $(MBUILDDIR)/onie.sha256 $(MACHINEDIR)/installer/install
 $(R3_DEMO): $(R3_FIT_DEPS) $(MBUILDDIR)/demo.initrd
 	$(Q) $(MACHINEDIR)/make-fit $(KERNEL_VMLINUZ) $(R3_DTB) $(MBUILDDIR)/demo.initrd $@
 
-DEMO_IMAGE_PARTS = $(R3_DEMO)
-DEMO_IMAGE_PARTS_COMPLETE = $(R3_DEMO)
+$(MBUILDDIR)/demo.sha256: $(R3_DEMO)
+	$(Q) cd $(IMAGEDIR) && sha256sum $(notdir $(R3_DEMO)) > $@
+
+DEMO_IMAGE_PARTS = $(R3_DEMO) $(MBUILDDIR)/demo.sha256
+DEMO_IMAGE_PARTS_COMPLETE = $(DEMO_IMAGE_PARTS)
 DEMO_ARCH_BINS = $(DEMO_OS_BIN)
 override DEMO_INSTALLER_DIR = $(MACHINEDIR)/demo/installer
 

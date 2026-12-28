@@ -11,22 +11,7 @@ trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
 for role in "$name" "demo-$platform"; do
     itb=$image/$role.itb
-    test "$(fdtget "$itb" /configurations default)" = bananapi_bpi_r3
-    for component in kernel ramdisk fdt; do
-        node=/images/$component
-        test "$(fdtget "$itb" "$node/hash-1" algo)" = sha256
-        case "$component" in
-            kernel) index=0; address=44000000 ;;
-            fdt) index=1; address=48000000 ;;
-            ramdisk) index=2; address=49000000 ;;
-        esac
-        test "$(fdtget -tx "$itb" "$node" load)" = "$address"
-        dumpimage -T flat_dt -p "$index" -o "$component" "$itb" >/dev/null
-        read -ra words <<<"$(fdtget -tx "$itb" "$node/hash-1" value)"
-        digest=$(printf '%08x' "${words[@]/#/0x}")
-        test "$digest" = "$(sha256sum "$component" | cut -d' ' -f1)"
-        test -s "$component"
-    done
+    "$machine/verify-fit" "$itb"
     cmp kernel "$image/$name.vmlinuz"
     test "$(fdtget fdt /soc/mmc@11230000 status)" = okay
     sw=$(fdtget fdt /__symbols__ switch)
@@ -72,6 +57,7 @@ for kind in installer updater; do
     sed '1,/^exit_marker$/d' "$archive" | tar -xf - -C "$kind"
 done
 cmp "installer/installer/demo-$platform.itb" "$image/demo-$platform.itb"
+(cd installer/installer && sha256sum -c demo.sha256)
 cd updater/installer
 test -r install-platform
 tar -xJf onie-update.tar.xz

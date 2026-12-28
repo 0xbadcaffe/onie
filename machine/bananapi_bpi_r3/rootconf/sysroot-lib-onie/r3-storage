@@ -113,7 +113,8 @@ r3_default()
 
 r3_copy_fit()
 {
-    local src="$1" name="$2" size header
+    local src="$1" name="$2" expected="$3" size header digest
+    [ "${#expected}" = 64 ] || return 1
     # Both platform FITs store all components inline. The big-endian FDT
     # totalsize must cover the entire file before we rotate either image.
     [ -f "$src" ] || return 1
@@ -123,7 +124,8 @@ r3_copy_fit()
     [ "$header" = "$(printf 'd00dfeed%08x' "$size")" ] || return 1
     cp "$src" "$dir/new.tmp" &&
     fsync "$dir/new.tmp" &&
-    cmp "$src" "$dir/new.tmp" || return 1
+    digest=$(sha256sum "$dir/new.tmp") &&
+    [ "${digest%% *}" = "$expected" ] || return 1
     # Never rotate an unconfirmed or damaged image over the working
     # fallback. A second failed update must leave recovery bootable.
     if [ "$name" = onie ] && r3_clean &&
@@ -140,7 +142,7 @@ r3_copy_fit()
 
 r3_install()
 {
-    r3_copy_fit "$1" nos && r3_mode nos
+    r3_copy_fit "$1" nos "$2" && r3_mode nos
 }
 
 r3_update()
@@ -148,7 +150,7 @@ r3_update()
     if ! r3_clean; then
         r3_in_recovery && [ -s "$dir/previous.itb" ] || return 1
     fi
-    r3_copy_fit "$1" onie && r3_default && sync || return 1
+    r3_copy_fit "$1" onie "$2" && r3_default && sync || return 1
     # Only a successfully staged repair can leave forced recovery.
     if ! r3_clean; then r3_clear_marker; fi
 }
