@@ -58,6 +58,8 @@ done
 volume=$image/onie-$name.bin
 test "$(stat -c %s "$volume")" = 268435456
 test "$(mtype -i "$volume" ::mode)" = install
+test "$(mtype -i "$volume" ::r3.try)" = C
+fsck.fat -n "$volume"
 mtype -i "$volume" ::onie.itb | cmp - "$image/$name.itb"
 mtype -i "$volume" ::boot.scr >boot.scr
 dumpimage -l boot.scr | grep 'BPI-R3 ONIE'

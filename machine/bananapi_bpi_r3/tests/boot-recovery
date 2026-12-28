@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
 # Exercise the real boot script and kernel on QEMU virt with a disposable
-# FAT disk. The host selects the same U-Boot entry on both starts.
+# FAT disk. Only the virtual flash holds a persistent default boot command.
 set -euo pipefail
 machine=$(realpath "$(dirname "$0")/..")
 images=$(realpath "${1:-$machine/../../build/images}")
@@ -12,9 +12,11 @@ test -s "$firmware" && test -s "$kernel" && test -s "$ramdisk" || exit 1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
+truncate -s 64M env.img
 truncate -s 256M card.img
 mkfs.vfat -F 32 card.img
 args=(-m 1024 -cpu cortex-a57 -bios "$firmware"
+      -drive "if=pflash,index=1,file=env.img,format=raw"
       -drive "if=none,file=card.img,format=raw,id=d"
       -device "virtio-blk-device,drive=d" -nographic -net none -monitor none)
 qemu-system-aarch64 -machine virt,dumpdtb=virt.dtb "${args[@]}"
@@ -27,6 +29,7 @@ mkimage -A arm64 -T script -C none -n 'BPI-R3 boot test' -d boot.cmd boot.scr
 cpio --quiet -o -H newc </dev/null | xz -C crc32 > empty.xz
 "$machine/make-fit" "$kernel" virt.dtb empty.xz "$PWD/onie.itb"
 "$machine/make-fit" "$kernel" virt.dtb "$ramdisk" "$PWD/previous.itb"
+printf C | mcopy -i card.img - ::r3.try
 printf 'rescue\n' | mcopy -i card.img - ::mode
 mcopy -i card.img boot.scr onie.itb previous.itb ::
 python3 - "${args[@]}" <<'PY'
@@ -37,18 +40,20 @@ guest = pexpect.spawn("qemu-system-aarch64", ["-machine", "virt", *sys.argv[1:]]
                       encoding="utf-8", codec_errors="replace", timeout=180)
 guest.logfile_read = sys.stdout
 
-def select_entry():
+try:
     guest.expect_exact("Hit any key to stop autoboot")
     guest.send(" ")
     guest.expect_exact("=> ")
-    guest.sendline("virtio scan; fatload virtio 0:0 51000000 boot.scr && source 51000000")
-
-try:
-    select_entry()
+    for command in ("setenv bootcmd 'virtio scan; fatload virtio 0:0 51000000 boot.scr && source 51000000'",
+                    "setenv bootdelay 1", "saveenv"):
+        guest.sendline(command)
+        guest.expect_exact("=> ")
+    guest.sendline("reset")
+    # From here until the rescue shell, no operator input is allowed.
     guest.expect(r"Kernel command line: [^\r\n]*boot_env=sd boot_reason=rescue panic=10 r3_trial=1")
     guest.expect_exact("Kernel panic")
     guest.expect_exact("Rebooting in 10 seconds")
-    select_entry()
+    guest.expect_exact("Hit any key to stop autoboot")
     guest.expect_exact("Unconfirmed ONIE boot")
     guest.expect(r"Kernel command line: [^\r\n]*boot_env=recovery boot_reason=rescue")
     guest.expect_exact("Rescue mode detected.  Installer disabled.")
@@ -58,6 +63,7 @@ try:
 finally:
     guest.close(force=True)
 PY
+fsck.fat -n card.img
 test "$(mtype -i card.img ::r3.try)" = T
 mtype -i card.img ::previous.itb | cmp - previous.itb
-echo 'PASS kernel panic, reset, previous FIT, serial rescue and retained marker'
+echo 'PASS kernel panic, unattended reset, previous FIT, serial rescue and retained marker'

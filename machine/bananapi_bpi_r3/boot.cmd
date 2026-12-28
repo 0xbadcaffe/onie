@@ -2,13 +2,13 @@
 # Only data bytes select modes. Never import a text environment from the NOS.
 setenv r3_reason rescue
 setenv r3_addr 0x58000000
-setenv r3_guard
-if fatsize mmc 0:5 r3.try; then
-    # The previous primary boot did not reach ONIE userspace. Even if it
-    # rewrote mode, do not repeat discovery, uninstall or boot a NOS.
-    echo Unconfirmed ONIE boot - selecting recovery
-    setenv r3_guard failed
-else
+setenv r3_guard failed
+# Keep the marker allocated. U-Boot does not update FAT32 FSInfo when
+# allocating a cluster. Only an exact clean byte permits a normal boot.
+if fatsize mmc 0:5 r3.try && test "${filesize}" = 1 &&
+    fatload mmc 0:5 0x50000000 r3.try 1 && test "${filesize}" = 1 &&
+    itest.b *0x50000000 == 0x43; then
+    setenv r3_guard
     if fatload mmc 0:5 0x50000000 mode 1 && test "${filesize}" = 1; then
         if itest.b *0x50000000 == 0x69; then setenv r3_reason install; fi
         if itest.b *0x50000000 == 0x75; then setenv r3_reason update; fi
@@ -32,14 +32,16 @@ else
             fi
         fi
     fi
+else
+    echo Unconfirmed ONIE boot - selecting recovery
 fi
 if test "${r3_guard}" != failed; then
-    setenv bootargs console=ttyS0,115200n8 dhcp=wan boot_env=sd boot_reason=${r3_reason} panic=10 ${r3_guard}
+    setenv bootargs console=ttyS0,115200n8 dhcp=wan boot_env=sd boot_reason=${r3_reason} panic=10 ${r3_guard} r3_fixed=1
     if fatload mmc 0:5 ${r3_addr} onie.itb 0x4000000 && iminfo ${r3_addr}; then
         bootm ${r3_addr}#bananapi_bpi_r3
     fi
 fi
-setenv bootargs console=ttyS0,115200n8 dhcp=wan boot_env=recovery boot_reason=rescue
+setenv bootargs console=ttyS0,115200n8 dhcp=wan boot_env=recovery boot_reason=rescue r3_fixed=1
 if fatload mmc 0:5 ${r3_addr} previous.itb 0x4000000 && iminfo ${r3_addr}; then
     bootm ${r3_addr}#bananapi_bpi_r3
 fi

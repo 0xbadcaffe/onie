@@ -47,10 +47,37 @@ r3_on_sd()
     rmdir "$dir"
 ) 9>/run/r3-sd.lock
 
+# Older boot scripts create a temporary T file and require it absent
+# on success. The fixed-slot script passes r3_fixed=1 even in recovery.
+r3_marker_is()
+{
+    [ -f "$dir/r3.try" ] && [ "$(stat -c %s "$dir/r3.try")" = 1 ] &&
+        [ "$(cat "$dir/r3.try")" = "$1" ]
+}
+
+r3_clean()
+{
+    r3_marker_is C ||
+        { [ ! -e "$dir/r3.try" ] && ! grep -qw r3_fixed=1 /proc/cmdline; }
+}
+
+r3_clear_marker()
+{
+    if grep -qw r3_fixed=1 /proc/cmdline; then
+        if r3_marker_is T; then
+            printf C | dd of="$dir/r3.try" bs=1 conv=notrunc 2>/dev/null || return 1
+        else
+            printf C >"$dir/r3.try" || return 1
+        fi
+        fsync "$dir/r3.try" && r3_marker_is C
+    else
+        rm -f "$dir/r3.try"
+    fi
+}
+
 r3_acknowledge()
 {
-    [ -s "$dir/previous.itb" ] && [ "$(stat -c %s "$dir/r3.try")" = 1 ] &&
-        [ "$(cat "$dir/r3.try")" = T ] && rm "$dir/r3.try"
+    [ -s "$dir/previous.itb" ] && r3_marker_is T && r3_clear_marker
 }
 
 r3_confirm_boot()
@@ -99,7 +126,7 @@ r3_copy_fit()
     cmp "$src" "$dir/new.tmp" || return 1
     # Never rotate an unconfirmed or damaged image over the working
     # fallback. A second failed update must leave recovery bootable.
-    if [ "$name" = onie ] && [ ! -e "$dir/r3.try" ] &&
+    if [ "$name" = onie ] && r3_clean &&
         { ! r3_in_recovery || [ ! -s "$dir/previous.itb" ]; }; then
         cp "$dir/onie.itb" "$dir/backup.tmp" &&
         fsync "$dir/backup.tmp" &&
@@ -118,12 +145,12 @@ r3_install()
 
 r3_update()
 {
-    if [ -e "$dir/r3.try" ]; then
+    if ! r3_clean; then
         r3_in_recovery && [ -s "$dir/previous.itb" ] || return 1
     fi
     r3_copy_fit "$1" onie && r3_default && sync || return 1
     # Only a successfully staged repair can leave forced recovery.
-    if [ -e "$dir/r3.try" ]; then rm "$dir/r3.try"; fi
+    if ! r3_clean; then r3_clear_marker; fi
 }
 
 r3_uninstall()
