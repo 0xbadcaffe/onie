@@ -27,21 +27,39 @@ trap cleanup EXIT
 root=$work/root
 mkdir -p "$root"
 case "$*" in
-    "") cp -a /bin /sbin /lib /lib64 /usr /etc "$root/" ;;
+    ""|--qemu) cp -a /bin /sbin /lib /lib64 /usr /etc "$root/" ;;
     --candidate)
         xz -dc bananapi_bpi_r3-r0.initrd >"$work/root.cpio"
         (cd "$root" && cpio -id <"$work/root.cpio")
         [ -x "$root/etc/init.d/r3-discover.sh" ]
         ;;
-    *) echo "Usage: $0 [--candidate]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--candidate|--qemu]" >&2; exit 2 ;;
 esac
 mkdir -p "$root/run" "$root/tmp" "$root/dev" "$root/proc/device-tree" "$root/var/tmp"
 mknod "$root/dev/null" c 1 3
 mknod "$root/dev/zero" c 1 5
-cp /proc/device-tree/compatible "$root/proc/device-tree/compatible"
+if [ "${1:-}" = --qemu ]; then
+    # Only in the virtual guest, rename the single virtio interface.
+    tr '\0' '\n' </proc/device-tree/compatible | grep -qx linux,dummy-virt
+    ip link set eth0 down
+    ip link set eth0 name wan
+    ip link set wan up
+    echo bananapi,bpi-r3 >"$root/proc/device-tree/compatible"
+    mkdir -p "$root/var/run/onie"
+    : >"$root/dev/console"
+    cp method "$root/tmp/qemu-discovery"
+    mkdir -p "$root/proc/net"
+    cp /proc/net/dev "$root/proc/net/dev"
+    cp "$root/etc/init.d/serial-only.sh" "$root/etc/init.d/syslogd.sh"
+    rm "$root/sbin/reboot"
+    echo 'reboot() { echo "$onie_boot_reason" >>/tmp/reboots; }' >"$root/lib/onie/exec-installer-arch"
+else
+    cp /proc/device-tree/compatible "$root/proc/device-tree/compatible"
+fi
 mkdir -p "$root/sys/class/net/wan"
+echo up >"$root/sys/class/net/wan/operstate"
 echo 02:00:00:00:03:02 >"$root/sys/class/net/wan/address"
-echo 'boot_reason=rescue boot_env=recovery' >"$root/proc/cmdline"
+echo 'boot_reason=rescue boot_env=recovery r3_fixed=1' >"$root/proc/cmdline"
 : > "$root/proc/mounts"
 sys=$root/sys/block/mmcblk0
 mkdir -p "$sys/device" "$sys/queue" "$sys/mmcblk0p5" "$sys/mmcblk0p6"
@@ -95,6 +113,13 @@ onie-syseeprom | grep -q 'Checksum is valid'
 [ "$(onie-sysinfo -e)" = 02:00:00:00:03:01 ]
 before=$(sha256sum /dev/onie-tlv)
 dd if=/dev/onie-tlv of=/tmp/tlv.bin bs=2048 count=1
+# A valid CRC alone is insufficient on a removable identity volume.
+onie-syseeprom -s 0x28=other-r0 >/dev/null
+check_fallback
+onie-syseeprom -s 0x28=arm64-bananapi_bpi_r3-r0,0x2a=0 >/dev/null
+[ "$(onie-sysinfo -e)" = 02:00:00:00:03:02 ]
+dd if=/tmp/tlv.bin of=/dev/onie-tlv bs=2048 count=1 conv=notrunc
+echo 'PASS foreign identity and empty MAC allocation rejected'
 # Change a product byte without changing the TLV lengths or stored CRC.
 printf '?' | dd of=/dev/onie-tlv bs=1 seek=13 conv=notrunc
 [ "$before" != "$(sha256sum /dev/onie-tlv)" ]
@@ -104,41 +129,78 @@ dd if=/tmp/tlv.bin of=/dev/onie-tlv bs=2048 count=1 conv=notrunc
 [ "$(onie-sysinfo -s)" = RAM-TEST ]
 echo 'PASS blank and corrupt TLV fallback, restored identity'
 [ "$(onie-boot-mode -g)" = install ]
-sh /nos
+run_archive()
+{
+    if [ ! -f /tmp/qemu-discovery ]; then
+        sh "$2"
+        return
+    fi
+    echo "boot_env=sd r3_fixed=1 boot_reason=$1 dhcp=wan" >/proc/cmdline
+    unset onie_boot_reason onie_ip onie_install_url
+    timeout 180 /bin/discover || { tail -30 /dev/console; exit 1; }
+    grep -Fx "$1" /tmp/reboots
+    method=$(cat /tmp/qemu-discovery)
+    case "$method" in
+        url) expect='onie_disco_url@@http://192.0.2.1/auto##' ;;
+        vivso) expect='onie_disco_vivso@@' ;;
+        name) expect='onie_disco_wwwsrv@@192.0.2.1##' ;;
+        *) exit 1 ;;
+    esac
+    grep -Fq "$expect" /var/run/onie/onie_parms_file.txt
+    [ "$(cat /var/run/install.rc)" = 0 ]
+    cmp /var/tmp/installer "$2"
+    echo "PASS $1 via DHCP ($method) and HTTP, archive and reboot request verified"
+}
+run_archive install /nos
 [ "$(onie-nos-mode -g)" = yes ]
 [ "$(onie-boot-mode -g)" = none ]
 onie-boot-mode -o rescue
 [ "$(onie-boot-mode -g)" = rescue ]
 . /lib/onie/boot-mode-arch
 boot_env=sd
-echo 'boot_reason=rescue boot_env=sd' >/proc/cmdline
+echo 'boot_reason=rescue boot_env=sd r3_fixed=1' >/proc/cmdline
 rescue_revert_default_arch
 [ "$(onie-boot-mode -g)" = none ]
 onie-boot-mode -o update
-sh /update
+run_archive update /update
 [ "$(onie-boot-mode -g)" = none ]
 check_backup() { cmp "$dir/onie.itb" "$dir/previous.itb"; }
 r3_on_sd ro check_backup
+# The default run exercises all failure paths. The other discovery
+# methods only need to install and update, then check the boot set.
+if [ -f /tmp/qemu-discovery ] && [ "$(cat /tmp/qemu-discovery)" != url ]; then
+    [ "$before" = "$(sha256sum /dev/onie-tlv)" ]
+    exit 0
+fi
 check_truncated()
 {
-    local hashes
+    local hashes digest
     hashes=$(sha256sum "$dir/"*.itb "$dir/mode") || return 1
     dd if="$dir/onie.itb" of=/tmp/short.itb bs=64 count=1 || return 1
-    if r3_update /tmp/short.itb || r3_install /tmp/short.itb; then
+    digest=$(sha256sum /tmp/short.itb | cut -d ' ' -f1)
+    if r3_update /tmp/short.itb "$digest" || r3_install /tmp/short.itb "$digest"; then
         echo "Truncated FIT accepted" >&2
+        return 1
+    fi
+    digest=$(sha256sum "$dir/onie.itb" | cut -d ' ' -f1)
+    cp "$dir/onie.itb" /tmp/bad.itb || return 1
+    printf 'bad data' | dd of=/tmp/bad.itb bs=1 seek=4096 conv=notrunc || return 1
+    if r3_update /tmp/bad.itb "$digest" || r3_install /tmp/bad.itb "$digest"; then
+        echo "Corrupt FIT accepted" >&2
         return 1
     fi
     [ "$hashes" = "$(sha256sum "$dir/"*.itb "$dir/mode")" ]
 }
 r3_on_sd rw check_truncated
+echo "PASS truncated and same-size damaged FITs rejected before rotation"
 
 # A late startup check is the only automatic way to clear an attempt.
 mark_attempt() { printf T >"$dir/r3.try"; }
-no_attempt() { [ ! -e "$dir/r3.try" ]; }
+no_attempt() { r3_marker_is C; }
 check_attempt() { [ "$(cat "$dir/r3.try")" = T ]; }
 r3_on_sd rw mark_attempt
 if r3_confirm_boot; then exit 1; fi
-echo 'boot_env=sd boot_reason=rescue r3_trial=1' >/proc/cmdline
+echo 'boot_env=sd boot_reason=rescue r3_trial=1 r3_fixed=1' >/proc/cmdline
 echo 1 >/proc/sys/kernel/tainted
 if /etc/rc3.d/S50discover.sh start; then exit 1; fi
 grep -q 'Discovery disabled' /dev/console
@@ -147,7 +209,18 @@ r3_on_sd ro check_attempt
 /etc/rc3.d/S50discover.sh start
 grep -q 'Rescue mode detected' /dev/console
 r3_on_sd ro no_attempt
-echo 'PASS acknowledgement only after a healthy primary boot'
+# Old cards must still clear their transient marker after a FIT update.
+echo 'boot_env=sd boot_reason=rescue r3_trial=1' >/proc/cmdline
+r3_on_sd rw mark_attempt
+r3_confirm_boot
+legacy_clear() { [ ! -e "$dir/r3.try" ]; }
+r3_on_sd ro legacy_clear
+echo 'boot_env=sd boot_reason=rescue r3_trial=1 r3_fixed=1' >/proc/cmdline
+if r3_confirm_boot; then exit 1; fi
+r3_on_sd rw mark_attempt
+r3_confirm_boot
+r3_on_sd ro no_attempt
+echo 'PASS fixed and legacy acknowledgement only after a healthy primary boot'
 
 # A failed repair keeps the marker and the good copy. A successful
 # repair must not rotate the damaged primary over the working backup.
@@ -162,8 +235,8 @@ check_repair()
         check_backup && no_attempt
 }
 r3_on_sd rw damage_primary
-echo 'boot_env=recovery boot_reason=rescue' >/proc/cmdline
-if r3_confirm_boot || r3_on_sd rw r3_update /tmp/short.itb; then exit 1; fi
+echo 'boot_env=recovery boot_reason=rescue r3_fixed=1' >/proc/cmdline
+if r3_confirm_boot || r3_on_sd rw r3_update /tmp/short.itb "$(sha256sum /tmp/short.itb | cut -d ' ' -f1)"; then exit 1; fi
 r3_on_sd ro check_attempt
 # Recovery can be running an older userspace. The updater must use
 # its bundled helper even when the resident helper is unavailable.
@@ -176,7 +249,7 @@ remove_primary() { rm "$dir/onie.itb" && mark_attempt; }
 r3_on_sd rw remove_primary
 sh /update
 r3_on_sd ro check_repair
-echo 'boot_env=sd boot_reason=rescue' >/proc/cmdline
+echo 'boot_env=sd boot_reason=rescue r3_fixed=1' >/proc/cmdline
 echo 'PASS repair preserved the known-good backup'
 
 # Exhaust only the FAT image in tmpfs. Verify the bootable set after
@@ -188,7 +261,7 @@ fail_staging()
         return 1
     fi
     grep -q 'No space left on device' /tmp/full || return 1
-    if r3_update "$dir/onie.itb"; then
+    if r3_update "$dir/onie.itb" "$(sha256sum "$dir/onie.itb" | cut -d ' ' -f1)"; then
         echo "Update succeeded without free space" >&2
         return 1
     fi
