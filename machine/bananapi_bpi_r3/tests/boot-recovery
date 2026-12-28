@@ -32,29 +32,34 @@ cpio --quiet -o -H newc </dev/null | xz -C crc32 > empty.xz
 printf C | mcopy -i card.img - ::r3.try
 printf 'rescue\n' | mcopy -i card.img - ::mode
 mcopy -i card.img boot.scr onie.itb previous.itb ::
-python3 - "${args[@]}" <<'PY'
+boot() {
+    python3 - "$1" "${args[@]}" <<'PY'
 import pexpect
 import sys
 
-guest = pexpect.spawn("qemu-system-aarch64", ["-machine", "virt", *sys.argv[1:]],
+trial, *args = sys.argv[1:]
+guest = pexpect.spawn("qemu-system-aarch64", ["-machine", "virt", *args],
                       encoding="utf-8", codec_errors="replace", timeout=180)
 guest.logfile_read = sys.stdout
 
 try:
-    guest.expect_exact("Hit any key to stop autoboot")
-    guest.send(" ")
-    guest.expect_exact("=> ")
-    for command in ("setenv bootcmd 'virtio scan; fatload virtio 0:0 51000000 boot.scr && source 51000000'",
-                    "setenv bootdelay 1", "saveenv"):
-        guest.sendline(command)
+    if trial == "panic":
+        guest.expect_exact("Hit any key to stop autoboot")
+        guest.send(" ")
         guest.expect_exact("=> ")
-    guest.sendline("reset")
-    # From here until the rescue shell, no operator input is allowed.
-    guest.expect(r"Kernel command line: [^\r\n]*boot_env=sd boot_reason=rescue panic=10 r3_trial=1")
-    guest.expect_exact("Kernel panic")
-    guest.expect_exact("Rebooting in 10 seconds")
-    guest.expect_exact("Hit any key to stop autoboot")
-    guest.expect_exact("Unconfirmed ONIE boot")
+        for command in ("setenv bootcmd 'virtio scan; fatload virtio 0:0 51000000 boot.scr && source 51000000'",
+                        "setenv bootdelay 1", "saveenv"):
+            guest.sendline(command)
+            guest.expect_exact("=> ")
+        guest.sendline("reset")
+        # From here until the rescue shell, no operator input is allowed.
+        guest.expect(r"Kernel command line: [^\r\n]*boot_env=sd boot_reason=rescue panic=10 r3_trial=1")
+        guest.expect_exact("Kernel panic")
+        guest.expect_exact("Rebooting in 10 seconds")
+        guest.expect_exact("Hit any key to stop autoboot")
+    # Subsequent fresh VMs inherit the SD boot command in virtual flash.
+    if guest.expect_exact(["Unconfirmed ONIE boot", "boot_reason=uninstall", "Kernel panic"]):
+        raise SystemExit("Invalid marker failed to override uninstall")
     guest.expect(r"Kernel command line: [^\r\n]*boot_env=recovery boot_reason=rescue")
     guest.expect_exact("Rescue mode detected.  Installer disabled.")
     guest.expect_exact("activate this console")
@@ -63,7 +68,26 @@ try:
 finally:
     guest.close(force=True)
 PY
+}
+boot panic
 fsck.fat -n card.img
 test "$(mtype -i card.img ::r3.try)" = T
 mtype -i card.img ::previous.itb | cmp - previous.itb
 echo 'PASS kernel panic, unattended reset, previous FIT, serial rescue and retained marker'
+
+# A pending or malformed marker must override even a destructive mode.
+printf 'x\n' | mcopy -o -i card.img - ::mode
+for kind in pending missing empty invalid overlong; do
+    case $kind in
+        pending)  ;; # keep the original T
+        missing)  mdel -i card.img ::r3.try ;;
+        empty)    mcopy -i card.img - ::r3.try </dev/null ;;
+        invalid)  printf U | mcopy -o -i card.img - ::r3.try ;;
+        overlong) printf CC | mcopy -o -i card.img - ::r3.try ;;
+    esac
+    before=$(sha256sum card.img)
+    boot "$kind"
+    test "$(sha256sum card.img)" = "$before"
+    fsck.fat -n card.img
+    echo "PASS $kind marker overrides uninstall on fresh VM start, rescue reached and FAT image unchanged"
+done

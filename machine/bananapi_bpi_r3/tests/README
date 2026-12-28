@@ -18,7 +18,9 @@ a disposable FAT image and disposable U-Boot environment flash. Set
 UBOOT to override /usr/lib/u-boot/qemu_arm64/u-boot.bin. The primary
 FIT has no init. After the kernel panic, a saved bootcmd must select
 the backup without input. The test checks the rescue console, pending
-marker, backup bytes and read-only FAT consistency.
+marker, backup bytes and read-only FAT consistency. Five fresh VM starts
+request uninstall with a pending, missing, empty, invalid or overlong
+marker. Each must boot rescue and leave the entire FAT volume unchanged.
 
 update-interruption stops the virtual machine at a sync boundary after
 saving the backup and again after replacing the primary. Each run starts

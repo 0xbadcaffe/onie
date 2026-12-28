@@ -5,9 +5,9 @@ setenv r3_addr 0x58000000
 setenv r3_guard failed
 # Keep the marker allocated. U-Boot does not update FAT32 FSInfo when
 # allocating a cluster. Only an exact clean byte permits a normal boot.
-if fatsize mmc 0:5 r3.try && test "${filesize}" = 1 &&
-    fatload mmc 0:5 0x50000000 r3.try 1 && test "${filesize}" = 1 &&
-    itest.b *0x50000000 == 0x43; then
+# Read one extra byte to distinguish C from a longer file starting with C.
+# Keep the whole condition on one line for U-Boot's legacy shell.
+if fatload mmc 0:5 0x50000000 r3.try 2 && test "${filesize}" = 1 && itest.b *0x50000000 == 0x43; then
     setenv r3_guard
     if fatload mmc 0:5 0x50000000 mode 1 && test "${filesize}" = 1; then
         if itest.b *0x50000000 == 0x69; then setenv r3_reason install; fi
@@ -27,7 +27,7 @@ if fatsize mmc 0:5 r3.try && test "${filesize}" = 1 &&
         mw.b 0x50000000 0x54 1
         if fatwrite mmc 0:5 0x50000000 r3.try 1; then
             mw.b 0x50000000 0 1
-            if fatload mmc 0:5 0x50000000 r3.try 1 && itest.b *0x50000000 == 0x54; then
+            if fatload mmc 0:5 0x50000000 r3.try 2 && test "${filesize}" = 1 && itest.b *0x50000000 == 0x54; then
                 setenv r3_guard r3_trial=1
             fi
         fi
