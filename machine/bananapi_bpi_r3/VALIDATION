@@ -1,8 +1,8 @@
 BPI-R3 validation history
 =========================
 
-The physical results below apply to the recorded Linux 6.18.67 builds.
-They predate the fixed trial slot and the Linux 6.18.71 refresh.
+Results through December 28 used Linux 6.18.67. The December 29 checks
+cover the fixed trial slot and the Linux 6.18.71 RAM image.
 Historical commit IDs refer to the original bring-up and review branches.
 
 Board results, 2026-12-25
@@ -208,3 +208,56 @@ partition matched their original SHA-256 hashes. The original FAT
 free-space count was stale and was left unchanged. This run covered
 software resets. It did not test a cold boot with a pending marker,
 loss of power during a write or recovery from a hard hang.
+
+Physical cold boot and RAM rescue, 2026-12-29
+---------------------------------------------
+
+On a BPI-R3 with U-Boot 2024.10 and the existing 32 GB A/B card,
+we staged the boot script from 7510774b as a separate file and set
+r3.try to T before removing power. The saved default stayed at A.
+BL2 reported a cold boot. U-Boot read back the single byte 0x54 and
+verified the script and backup hashes. From the prompt we ran the
+script. It overrode mode nos, loaded previous.itb (Linux 6.18.67)
+and entered rescue with discovery disabled. The ten changed sectors
+were restored and the whole partition matched its original SHA-256.
+This covered a pre-set pending marker with manual script selection.
+The separate unattended fallback test used QEMU.
+
+After a software reset we TFTP-booted the new ONIE FIT in RAM.
+U-Boot checked its SHA-256 and the three component hashes. Linux
+6.18.71-gb4252856393d entered rescue. The FIT and installer archives
+came from 976c6a41. The later change to boot.cmd affected only the
+SD partition image. ONIE FIT SHA-256
+
+    66aeed2d32e9f53adbfe9904dbc02417f7a79d016730f73bdab1975ea3ffd5e3
+
+WAN acquired a DHCP lease using the MAC from ONIE-TLV. The serial,
+product, platform and CRC checks passed. The driver logged CMD52 and
+CMD5 timeouts during SDIO probing before detecting the SDHC card.
+
+WAN, LAN3 and LAN4 negotiated 1000 Mb/s full duplex on all three
+link cycles. WAN returned three of three pings before and after.
+All five PHYs used polling. LAN1 and LAN2 had no peers during this
+run. All LAN interfaces finished down without addresses.
+
+The in-tree demo installer and ONIE updater ran in a chroot on the
+board with RAM loop devices and synthetic SD metadata. The lifecycle
+test covered rescue, uninstall, invalid TLVs, truncated and corrupted
+FITs, trial acknowledgement, repair, full media and retry. It checked
+that the recovery copy and identity survived.
+
+Using the same isolated storage, we exercised /bin/discover over
+the physical WAN port with a temporary DHCP and HTTP server.
+
+    DHCPv4 option   Installer   Updater
+    114 URL         pass        pass
+    125 VIVSO       pass        pass
+     72 WWW server  pass        pass
+
+Each download matched its archive byte for byte. The harness recorded
+reboot requests inside the chroot. The six checks cover a subset
+of OCE. The kernel remained untainted.
+
+The boot volume, TLVs, saved environment copies, primary GPT, BL2,
+factory data and FIP matched the pre-test hashes. We did not install
+Linux 6.18.71 onto the card or test loss of power during a write.
