@@ -235,10 +235,13 @@ WAN acquired a DHCP lease using the MAC from ONIE-TLV. The serial,
 product, platform and CRC checks passed. The driver logged CMD52 and
 CMD5 timeouts during SDIO probing before detecting the SDHC card.
 
-WAN, LAN3 and LAN4 negotiated 1000 Mb/s full duplex on all three
-link cycles. WAN returned three of three pings before and after.
-All five PHYs used polling. LAN1 and LAN2 had no peers during this
-run. All LAN interfaces finished down without addresses.
+We ran tests/links --cycle-wan --lan34 with peers on LAN3 and LAN4,
+then moved them to LAN1 and LAN2 and ran tests/links --cycle-wan on
+the same RAM boot. WAN and each connected pair negotiated 1000 Mb/s
+full duplex in all three cycles per pair. WAN returned three of three
+pings before and after each run. All five PHYs used polling. All LAN
+interfaces finished down without addresses. We did not measure LAN
+throughput during these checks.
 
 The in-tree demo installer and ONIE updater ran in a chroot on the
 board with RAM loop devices and synthetic SD metadata. The lifecycle
