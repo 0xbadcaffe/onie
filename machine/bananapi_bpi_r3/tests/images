@@ -1,0 +1,67 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Run from build-config in the Debian ONIE builder.
+set -euo pipefail
+machine=$(realpath "$(dirname "$0")/..")
+image=$(realpath "${1:-../build/images}")
+name=bananapi_bpi_r3-r0
+platform=arm64-$name
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+cd "$scratch"
+for role in "$name" "demo-$platform"; do
+    itb=$image/$role.itb
+    "$machine/verify-fit" "$itb"
+    cmp kernel "$image/$name.vmlinuz"
+    test "$(fdtget fdt /soc/mmc@11230000 status)" = okay
+    sw=$(fdtget fdt /__symbols__ switch)
+    fdtget -p fdt "$sw" > switch-properties
+    if grep -Eq '^(interrupt-controller|interrupts|interrupt-parent|#interrupt-cells)$' switch-properties; then
+        echo "Unexpected MT7531 interrupt configuration" >&2
+        exit 1
+    fi
+    for n in 0 1 2 3 4; do
+        port=$sw/ports/port@$n
+        test "$(fdtget -d okay fdt "$port" status)" = okay
+        label=$(fdtget fdt "$port" label)
+        if ((n == 0)); then test "$label" = wan; else test "$label" = lan$((n-1)); fi
+    done
+    xz -dc ramdisk | cpio -it --quiet > manifest
+    grep -Eq '^(\./)?bin/onie-boot-mode$' manifest
+    grep -Eq '^(\./)?usr/bin/onie-syseeprom$' manifest
+    if [[ $role == "$name" ]]; then
+        cmp ramdisk "$image/$name.initrd"
+        grep -Eq '^(\./)?etc/rc3.d/S50discover.sh$' manifest
+        grep -Eq '^(\./)?bin/onie-uninstaller$' manifest
+        grep -Eq '^(\./)?etc/init.d/r3-discover.sh$' manifest
+        xz -dc ramdisk | cpio --quiet -itv > listing
+        grep -F 'S50discover.sh -> ../init.d/r3-discover.sh' listing
+    else
+        ! grep -Eq '^(\./)?etc/rc3.d/S50discover.sh$' manifest || exit 1
+    fi
+done
+volume=$image/onie-$name.bin
+test "$(stat -c %s "$volume")" = 268435456
+test "$(mtype -i "$volume" ::mode)" = install
+test "$(mtype -i "$volume" ::r3.try)" = C
+fsck.fat -n "$volume"
+mtype -i "$volume" ::onie.itb | cmp - "$image/$name.itb"
+mtype -i "$volume" ::boot.scr >boot.scr
+dumpimage -l boot.scr | grep 'BPI-R3 ONIE'
+dumpimage -T script -p 0 -o script boot.scr
+grep -q 'r3_trial=1' script
+grep -q 'panic=10' script
+for kind in installer updater; do
+    archive=$image/onie-$kind-$platform
+    mkdir "$kind"
+    sed '1,/^exit_marker$/d' "$archive" | tar -xf - -C "$kind"
+done
+cmp "installer/installer/demo-$platform.itb" "$image/demo-$platform.itb"
+(cd installer/installer && sha256sum -c demo.sha256)
+cd updater/installer
+test -r install-platform
+tar -xJf onie-update.tar.xz
+sha256sum -c onie.sha256
+cmp r3-storage "$machine/rootconf/sysroot-lib-onie/r3-storage"
+cmp onie.itb "$image/$name.itb"
+echo "BPI-R3 FITs, SD volume, NOS installer and ONIE updater verified"

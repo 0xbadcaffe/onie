@@ -1,0 +1,110 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# The DHCP and HTTP servers live only in a fresh network namespace.
+set -euo pipefail
+machine=$(realpath "$(dirname "$0")/..")
+images=$(realpath "${1:-$machine/../../build/images}")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+name=bananapi_bpi_r3-r0
+gzip -1c "$images/onie-$name.bin" > "onie-$name.bin.gz"
+cp "$machine/tests/ram-lifecycle" .
+case "${2:-url}" in
+    url) option=114,http://192.0.2.1/auto ;;
+    name) option=72,192.0.2.1 ;;
+    vivso)
+        # ONIE discovery enterprise and separate installer/updater URLs.
+        option=125,$(python3 - <<'VIVSO'
+import struct
+def tlv(code, path):
+    url = b"http://192.0.2.1/" + path
+    return bytes((code, len(url))) + url
+data = tlv(1, b"installer") + tlv(2, b"updater")
+print((struct.pack(">IB", 42623, len(data)) + data).hex(":"))
+VIVSO
+)
+        ;;
+    *) echo "Usage: $0 [image-dir [url|name|vivso]]" >&2; exit 2 ;;
+esac
+echo "${2:-url}" >method
+tar cf fixture.tar ram-lifecycle method "onie-$name.bin.gz" -C "$images" \
+    "onie-installer-arm64-$name" "onie-updater-arm64-$name"
+
+unshare -Urnm bash -seu -- "$images" "$name" "$option" <<'NET'
+ip link set lo up
+ip tuntap add dev r3tap mode tap
+ip addr add 192.0.2.1/24 dev r3tap
+ip link set r3tap up
+dnsmasq --no-daemon --conf-file=/dev/null \
+    --port=0 --no-hosts --no-resolv --interface=r3tap --except-interface=lo \
+    --bind-interfaces --dhcp-range=192.0.2.2,192.0.2.2,255.255.255.0,15m \
+    --dhcp-option=3 --dhcp-option=6 --dhcp-option="$3" \
+    --leasefile-ro --pid-file= --log-facility=- &
+server=$!
+trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
+python3 - "$1" "$2" <<'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import shutil
+import sys
+import threading
+
+import pexpect
+
+images, name = Path(sys.argv[1]), sys.argv[2]
+method = Path("method").read_text().strip()
+requests = []
+roles = {"os-install": "installer", "onie-update": "updater"}
+
+
+class Images(BaseHTTPRequestHandler):
+    def do_GET(self):
+        op = self.headers.get("ONIE-OPERATION")
+        if (op not in roles or
+                self.headers.get("ONIE-MACHINE") != "bananapi_bpi_r3" or
+                self.headers.get("ONIE-SERIAL-NUMBER") != "RAM-TEST"):
+            self.send_error(400)
+            return
+        image = images / f"onie-{roles[op]}-arm64-{name}"
+        path = {"url": "auto", "name": image.name, "vivso": roles[op]}[method]
+        if self.path != "/" + path:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(image.stat().st_size))
+        self.end_headers()
+        with image.open("rb") as payload:
+            shutil.copyfileobj(payload, self.wfile)
+        requests.append(op)
+
+
+http = HTTPServer(("192.0.2.1", 80), Images)
+threading.Thread(target=http.serve_forever, daemon=True).start()
+guest = pexpect.spawn("qemu-system-aarch64", [
+    "-machine", "virt", "-cpu", "cortex-a57", "-m", "1200",
+    "-kernel", str(images / (name + ".vmlinuz")),
+    "-initrd", str(images / (name + ".initrd")),
+    "-append", "console=ttyAMA0 boot_env=recovery boot_reason=rescue",
+    "-drive", "if=none,id=f,file=fixture.tar,format=raw,readonly=on",
+    "-device", "virtio-blk-device,drive=f",
+    "-netdev", "tap,id=n,ifname=r3tap,script=no,downscript=no,vhost=off",
+    "-device", "virtio-net-device,netdev=n,mac=02:00:00:00:03:02",
+    "-nographic", "-monitor", "none", "-no-reboot"
+], encoding="utf-8", codec_errors="replace", timeout=900)
+guest.logfile_read = sys.stdout
+try:
+    guest.expect_exact("activate this console")
+    guest.sendline("")
+    guest.expect_exact("ONIE-RECOVERY:~ # ")
+    guest.sendline("cd /tmp && tar xf /dev/vda && sh ram-lifecycle --qemu; echo result=$?")
+    guest.expect(r"result=([0-9]+)")
+    if guest.match[1] != "0" or requests != list(roles):
+        raise SystemExit(f"Lifecycle failed, requests={requests}")
+finally:
+    guest.close(force=True)
+    http.shutdown()
+    http.server_close()
+print("PASS BPI-R3 virtual lifecycle and both discovery operations")
+PY
+NET

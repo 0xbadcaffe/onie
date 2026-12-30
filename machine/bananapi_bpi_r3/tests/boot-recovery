@@ -1,0 +1,114 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Exercise the real boot script and kernel on QEMU virt with a disposable
+# FAT disk. Only the virtual flash holds a persistent default boot command.
+set -euo pipefail
+machine=$(realpath "$(dirname "$0")/..")
+images=$(realpath "${1:-$machine/../../build/images}")
+firmware=$(realpath "${UBOOT:-/usr/lib/u-boot/qemu_arm64/u-boot.bin}")
+kernel=$images/bananapi_bpi_r3-r0.vmlinuz
+ramdisk=$images/bananapi_bpi_r3-r0.initrd
+test -s "$firmware" && test -s "$kernel" && test -s "$ramdisk" || exit 1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+truncate -s 64M env.img
+truncate -s 256M card.img
+mkfs.vfat -F 32 card.img
+args=(-m 1024 -cpu cortex-a57 -bios "$firmware"
+      -drive "if=pflash,index=1,file=env.img,format=raw"
+      -drive "if=none,file=card.img,format=raw,id=d"
+      -device "virtio-blk-device,drive=d" -nographic -net none -monitor none)
+qemu-system-aarch64 -machine virt,dumpdtb=virt.dtb "${args[@]}"
+# No MMC controller or MediaTek UART on virt. Keep the selection logic.
+sed -e 's/mmc 0:5/virtio 0:0/g' -e 's/console=ttyS0/console=ttyAMA0/g' \
+    "$machine/boot.cmd" >boot.cmd
+mkimage -A arm64 -T script -C none -n 'BPI-R3 boot test' -d boot.cmd boot.scr
+# The primary FIT passes all hash checks but has no init. Linux panics
+# after bootm transfers control. Only the previous FIT has ONIE userspace.
+cpio --quiet -o -H newc </dev/null | xz -C crc32 > empty.xz
+"$machine/make-fit" "$kernel" virt.dtb empty.xz "$PWD/onie.itb"
+"$machine/make-fit" "$kernel" virt.dtb "$ramdisk" "$PWD/previous.itb"
+printf C | mcopy -i card.img - ::r3.try
+printf 'rescue\n' | mcopy -i card.img - ::mode
+mcopy -i card.img boot.scr onie.itb previous.itb ::
+boot() {
+    python3 - "$1" "${args[@]}" <<'PY'
+import pexpect
+import sys
+
+trial, *args = sys.argv[1:]
+guest = pexpect.spawn("qemu-system-aarch64", ["-machine", "virt", *args],
+                      encoding="utf-8", codec_errors="replace", timeout=180)
+guest.logfile_read = sys.stdout
+
+try:
+    if trial.startswith("mode-"):
+        guest.expect(r"Kernel command line: [^\r\n]*boot_env=sd boot_reason=([a-z]+)\s")
+        if guest.match.group(1) != trial[5:]:
+            raise SystemExit("Wrong boot mode: " + guest.match.group(1))
+        sys.exit(0)
+    if trial == "panic":
+        guest.expect_exact("Hit any key to stop autoboot")
+        guest.send(" ")
+        guest.expect_exact("=> ")
+        for command in ("setenv bootcmd 'virtio scan; fatload virtio 0:0 51000000 boot.scr && source 51000000'",
+                        "setenv bootdelay 1", "saveenv"):
+            guest.sendline(command)
+            guest.expect_exact("=> ")
+        guest.sendline("reset")
+        # From here until the rescue shell, no operator input is allowed.
+        guest.expect(r"Kernel command line: [^\r\n]*boot_env=sd boot_reason=rescue panic=10 r3_trial=1")
+        guest.expect_exact("Kernel panic")
+        guest.expect_exact("Rebooting in 10 seconds")
+        guest.expect_exact("Hit any key to stop autoboot")
+    # Subsequent fresh VMs inherit the SD boot command in virtual flash.
+    if guest.expect_exact(["Unconfirmed ONIE boot", "boot_reason=uninstall", "Kernel panic"]):
+        raise SystemExit("Invalid marker failed to override uninstall")
+    guest.expect(r"Kernel command line: [^\r\n]*boot_env=recovery boot_reason=rescue")
+    guest.expect_exact("Rescue mode detected.  Installer disabled.")
+    guest.expect_exact("activate this console")
+    guest.sendline("")
+    guest.expect_exact("ONIE-RECOVERY:~ # ")
+finally:
+    guest.close(force=True)
+PY
+}
+boot panic
+fsck.fat -n card.img
+test "$(mtype -i card.img ::r3.try)" = T
+mtype -i card.img ::previous.itb | cmp - previous.itb
+echo 'PASS kernel panic, unattended reset, previous FIT, serial rescue and retained marker'
+
+# A pending or malformed marker must override even a destructive mode.
+printf 'x\n' | mcopy -o -i card.img - ::mode
+for kind in pending missing empty invalid overlong; do
+    case $kind in
+        pending)  ;; # keep the original T
+        missing)  mdel -i card.img ::r3.try ;;
+        empty)    mcopy -i card.img - ::r3.try </dev/null ;;
+        invalid)  printf U | mcopy -o -i card.img - ::r3.try ;;
+        overlong) printf CC | mcopy -o -i card.img - ::r3.try ;;
+    esac
+    before=$(sha256sum card.img)
+    boot "$kind"
+    test "$(sha256sum card.img)" = "$before"
+    fsck.fat -n card.img
+    echo "PASS $kind marker overrides uninstall on fresh VM start, rescue reached and FAT image unchanged"
+done
+
+# Keep a bootable NOS on disk so even an unintended NOS selection is visible.
+mcopy -i card.img previous.itb ::nos.itb
+check_mode() {
+    printf C | mcopy -o -i card.img - ::r3.try
+    printf '%b' "$1" | mcopy -o -i card.img - ::mode
+    boot "mode-$2"
+    printf 'PASS mode %q selected %s\n' "$1" "$2"
+}
+check_mode 'install\n' install
+check_mode 'update\n' update
+check_mode 'x\n' uninstall
+check_mode 'nos\n' nos
+for bad in '' 'x' 'x\0' 'x\nextra' 'nos\n\n' 'install\nx' 'updates' 'invalid\n'; do
+    check_mode "$bad" rescue
+done

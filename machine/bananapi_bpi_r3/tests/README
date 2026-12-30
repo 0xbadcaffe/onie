@@ -1,0 +1,92 @@
+Host tests
+----------
+
+Run these from the checkout root after make all. Use the Debian builder
+for tests/images. On a Linux host install qemu-system-arm, u-boot-qemu,
+u-boot-tools, device-tree-compiler, dosfstools, mtools, cpio, xz-utils,
+dnsmasq-base, iproute2, util-linux and python3-pexpect.
+
+    t=machine/bananapi_bpi_r3/tests
+    "$t/boot-recovery"
+    "$t/update-interruption"
+    "$t/qemu-lifecycle" build/images url
+    "$t/qemu-lifecycle" build/images vivso
+    "$t/qemu-lifecycle" build/images name
+
+boot-recovery uses QEMU virt with the BPI-R3 kernel, a virtual DT,
+a disposable FAT image and disposable U-Boot environment flash. Set
+UBOOT to override /usr/lib/u-boot/qemu_arm64/u-boot.bin. The primary
+FIT has no init. After the kernel panic, a saved bootcmd must select
+the backup without input. The test checks the rescue console, pending
+marker, backup bytes and read-only FAT consistency. Five fresh VM starts
+request uninstall with a pending, missing, empty, invalid or overlong
+marker. Each must boot rescue and leave the entire FAT volume unchanged.
+Further boots check the kernel command line for exact mode records and
+malformed inputs, including an overlong uninstall request.
+
+update-interruption stops the virtual machine at a sync boundary after
+saving the backup and again after replacing the primary. Each run starts
+from a separate copy of the FAT image. It checks the mode, marker and
+FIT bytes before and after clearing any dirty bit on that copy. It does
+not interrupt an in-progress sector write.
+
+qemu-lifecycle requires unprivileged user and network namespaces and
+/dev/net/tun. It runs dnsmasq and an HTTP server inside an isolated
+namespace. A guest with a virtio NIC runs ONIE discovery and compares
+the downloaded archives to the local build. The test substitutes SD
+metadata and two loop devices in a chroot and records reboot requests.
+
+    Method  DHCP option    OCE cases represented (install, update)
+    url     114            10, 70   Default URL
+    vivso   125             9, 69   Separate installer and updater URLs
+    name     72            14, 74   Most specific platform filename
+
+These are BPI-R3 tests of the listed paths. The upstream ci-oce-test.sh
+harness targets kvm_x86_64. The url run also exercises repair after a
+failed trial, full-volume handling, interrupted staging, TLV checks
+and uninstall. No test here exercises a real power cut or MT7531.
+
+Board tests
+-----------
+Copy the required scripts from this directory to the board in RAM.
+
+From serial in rescue, use an isolated bench and choose the physical
+copper ports with gigabit peers. Do not connect two ports to a live LAN.
+
+    sh links                 WAN, LAN1 and LAN2
+    sh links --lan34         WAN, LAN3 and LAN4
+    sh links --all           WAN and all four LAN ports
+    sh links --wan-only      WAN only
+
+Each run checks PHY polling on all five ports. The selected LAN ports
+must start down and unnumbered. Each round brings them up, verifies
+1000 Mb/s full duplex on the selected links and returns them to down.
+To renegotiate WAN too, put --cycle-wan before the selection flag.
+Check connectivity to the provisioning host before and after. A WAN-only
+pass gives no evidence of carrier or speed on any LAN port.
+
+For storage tests without persisting anything, copy the two installer
+archives, gzip -c output of the .bin named onie-bananapi_bpi_r3-r0.bin.gz
+and ram-lifecycle to a directory under /tmp in RAM rescue. Run
+sh ram-lifecycle there. To test a new trusted userspace on an older
+rescue kernel, also copy bananapi_bpi_r3-r0.initrd and run
+sh ram-lifecycle --candidate. The test uses actual archives on two loop
+devices in a chroot with synthetic partition metadata. It cannot prove
+persistent SD boot, U-Boot handoff, cold boot or power-loss recovery.
+
+With the dedicated card, serve the installer via DHCPv4 option 114
+on the isolated WAN link. After installation, select the SD entry
+again. Run sh /tmp/sd-state nos installed from the demo after a warm
+reboot and a power cycle. Copy sd-state to /tmp each boot.
+Compare the printed hashes with the host files. The check mounts the
+boot volume read-only. It never sets the next mode.
+
+Use rescue from the demo, select the SD entry and run
+sh /tmp/sd-state rescue installed. The next SD boot should start the
+demo again. For update, point option 114 at the updater, run update
+in the demo and select SD. Check onie.itb against the new build,
+previous.itb against the old build and nos.itb against the original
+demo. Test the backup before restoring the original updater. For
+uninstall, run uninstall in the demo and select SD. Check for the
+install mode and absence of nos.itb from U-Boot before offering the
+installer again. Stop the DHCP and file servers after the test.
