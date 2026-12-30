@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0
+# Override the NOR-specific updater. Firmware and the card identity are
+# provisioned independently of ONIE software updates.
+install_image()
+{
+    [ "$(onie-sysinfo -p)" = arm64-bananapi_bpi_r3-r0 ] || return 1
+    sha256sum -c onie.sha256 || return 1
+    local digest filename
+    read -r digest filename <onie.sha256 && [ "$filename" = onie.itb ] || return 1
+    . ./r3-storage
+    r3_on_sd rw r3_update onie.itb "$digest"
+}

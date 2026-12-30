@@ -1,0 +1,28 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Extract into the caller's temporary directory before packaging either FIT.
+set -euo pipefail
+itb=$1
+config=/configurations/bananapi_bpi_r3
+test "$(fdtget "$itb" /configurations default)" = bananapi_bpi_r3
+for component in kernel fdt ramdisk; do
+    node=/images/$component
+    test "$(fdtget "$itb" "$config" "$component")" = "$component"
+    test "$(fdtget "$itb" "$node" arch)" = arm64
+    test "$(fdtget "$itb" "$node/hash-1" algo)" = sha256
+    case "$component" in
+        kernel) index=0; address=44000000; type=kernel; compression=gzip ;;
+        fdt) index=1; address=48000000; type=flat_dt; compression=none ;;
+        ramdisk) index=2; address=49000000; type=ramdisk; compression=none ;;
+    esac
+    test "$(fdtget "$itb" "$node" type)" = "$type"
+    test "$(fdtget "$itb" "$node" compression)" = "$compression"
+    test "$(fdtget -tx "$itb" "$node" load)" = "$address"
+    dumpimage -T flat_dt -p "$index" -o "$component" "$itb" >/dev/null
+    read -ra words <<<"$(fdtget -tx "$itb" "$node/hash-1" value)"
+    test "${#words[@]}" = 8
+    digest=$(printf '%08x' "${words[@]/#/0x}")
+    test -s "$component"
+    test "$digest" = "$(sha256sum "$component" | cut -d' ' -f1)"
+done
+test "$(fdtget -tx "$itb" /images/kernel entry)" = 44000000

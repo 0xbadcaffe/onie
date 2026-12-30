@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-2.0
+/dts-v1/;
+
+/ {
+	description = "Banana Pi BPI-R3";
+	#address-cells = <1>;
+
+	images {
+		kernel {
+			description = "Linux for MT7986A";
+			data = /incbin/("onie.vmlinuz");
+			type = "kernel";
+			arch = "arm64";
+			os = "linux";
+			compression = "gzip";
+			load = <0x44000000>;
+			entry = <0x44000000>;
+			hash-1 { algo = "sha256"; };
+		};
+		fdt {
+			description = "BPI-R3 with microSD";
+			data = /incbin/("board.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			load = <0x48000000>;
+			hash-1 { algo = "sha256"; };
+		};
+		ramdisk {
+			description = "initramfs";
+			data = /incbin/("ramdisk.xz");
+			type = "ramdisk";
+			arch = "arm64";
+			os = "linux";
+			compression = "none";
+			load = <0x49000000>;
+			hash-1 { algo = "sha256"; };
+		};
+	};
+
+	configurations {
+		default = "bananapi_bpi_r3";
+		bananapi_bpi_r3 {
+			description = "BPI-R3";
+			kernel = "kernel";
+			fdt = "fdt";
+			ramdisk = "ramdisk";
+		};
+	};
+};

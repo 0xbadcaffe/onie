@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-2.0
+# BPI-R3 SD layout. Never infer a free slot from its number or its contents.
+r3_in_recovery()
+{
+    grep -qw boot_env=recovery /proc/cmdline &&
+        grep -qw boot_reason=rescue /proc/cmdline
+}
+
+r3_layout()
+{
+    local disk=/sys/block/mmcblk0
+    # A TFTP rescue boot can have no card or a different partition map.
+    [ -b /dev/mmcblk0p5 ] && [ -b /dev/mmcblk0p6 ] || return 1
+    tr '\0' '\n' < /proc/device-tree/compatible | grep -qx 'bananapi,bpi-r3' || return 1
+    [ "$(cat "$disk/device/type")" = SD ] &&
+    [ "$(cat "$disk/queue/logical_block_size")" = 512 ] &&
+    [ "$(cat "$disk/mmcblk0p5/start")" = 1048576 ] &&
+    [ "$(cat "$disk/mmcblk0p6/start")" = 1572864 ] &&
+    [ "$(cat "$disk/mmcblk0p5/size")" = 524288 ] &&
+    [ "$(cat "$disk/mmcblk0p6/size")" = 2048 ] &&
+    grep -qx 'PARTNAME=ONIE-R3' "$disk/mmcblk0p5/uevent" &&
+    grep -qx 'PARTNAME=ONIE-TLV' "$disk/mmcblk0p6/uevent"
+}
+
+# Run a single operation with the FAT volume mounted. The subshell and
+# exclusive lock cover validation, mutation and the final unmount.
+r3_on_sd()
+(
+    flock -n 9 || exit 1
+    r3_layout || { echo "Unrecognized BPI-R3 ONIE card" >&2; exit 1; }
+    ! grep -q '^/dev/mmcblk0p5 ' /proc/mounts || exit 1
+    dir=$(mktemp -d) || exit 1
+    trap 'rmdir "$dir"' EXIT
+    mount -t vfat -o "$1,nodev,nosuid,noexec,umask=077" /dev/mmcblk0p5 "$dir" || exit 1
+    trap 'umount "$dir" && rmdir "$dir"' EXIT
+    [ -s "$dir/boot.scr" ] || exit 1
+    # A failed primary can be missing or empty. Only an explicit update
+    # may repair it from a booted recovery image.
+    if [ ! -s "$dir/onie.itb" ]; then
+        [ "$2" = r3_update ] && r3_in_recovery &&
+            [ -s "$dir/previous.itb" ] || exit 1
+    fi
+    shift
+    "$@" || exit 1
+    umount "$dir" || exit 1
+    trap - EXIT
+    rmdir "$dir"
+) 9>/run/r3-sd.lock
+
+# Older boot scripts create a temporary T file and require it absent
+# on success. The fixed-slot script passes r3_fixed=1 even in recovery.
+r3_marker_is()
+{
+    [ -f "$dir/r3.try" ] && [ "$(stat -c %s "$dir/r3.try")" = 1 ] &&
+        [ "$(cat "$dir/r3.try")" = "$1" ]
+}
+
+r3_clean()
+{
+    r3_marker_is C ||
+        { [ ! -e "$dir/r3.try" ] && ! grep -qw r3_fixed=1 /proc/cmdline; }
+}
+
+r3_clear_marker()
+{
+    if grep -qw r3_fixed=1 /proc/cmdline; then
+        if r3_marker_is T; then
+            printf C | dd of="$dir/r3.try" bs=1 conv=notrunc 2>/dev/null || return 1
+        else
+            printf C >"$dir/r3.try" || return 1
+        fi
+        fsync "$dir/r3.try" && r3_marker_is C
+    else
+        rm -f "$dir/r3.try"
+    fi
+}
+
+r3_acknowledge()
+{
+    [ -s "$dir/previous.itb" ] && r3_marker_is T && r3_clear_marker
+}
+
+r3_confirm_boot()
+{
+    # An unplugged management cable is normal. Require the WAN device,
+    # boot medium and discovery service, not carrier or a DHCP lease.
+    grep -qw boot_env=sd /proc/cmdline &&
+        grep -qw r3_trial=1 /proc/cmdline &&
+        [ -d /sys/class/net/wan ] && [ -x /etc/init.d/discover.sh ] &&
+        [ -x /bin/discover ] && [ "$(cat /proc/sys/kernel/tainted)" = 0 ] &&
+        r3_on_sd rw r3_acknowledge
+}
+
+r3_mode()
+{
+    case "$1" in
+        install|rescue|update|nos|x) ;;
+        *) return 1 ;;
+    esac
+    printf '%s\n' "$1" > "$dir/mode.tmp" &&
+    fsync "$dir/mode.tmp" &&
+    mv -f "$dir/mode.tmp" "$dir/mode"
+}
+
+r3_default()
+{
+    if [ -s "$dir/nos.itb" ]; then
+        r3_mode nos
+    else
+        r3_mode install
+    fi
+}
+
+r3_copy_fit()
+{
+    local src="$1" name="$2" expected="$3" size header digest
+    [ "${#expected}" = 64 ] || return 1
+    # Both platform FITs store all components inline. The big-endian FDT
+    # totalsize must cover the entire file before we rotate either image.
+    [ -f "$src" ] || return 1
+    size=$(stat -c %s "$src") || return 1
+    [ "$size" -ge 40 ] && [ "$size" -lt 67108864 ] || return 1
+    header=$(hexdump -n 8 -e '8/1 "%02x"' "$src") || return 1
+    [ "$header" = "$(printf 'd00dfeed%08x' "$size")" ] || return 1
+    cp "$src" "$dir/new.tmp" &&
+    fsync "$dir/new.tmp" &&
+    digest=$(sha256sum "$dir/new.tmp") &&
+    [ "${digest%% *}" = "$expected" ] || return 1
+    # Never rotate an unconfirmed or damaged image over the working
+    # fallback. A second failed update must leave recovery bootable.
+    if [ "$name" = onie ] && r3_clean &&
+        { ! r3_in_recovery || [ ! -s "$dir/previous.itb" ]; }; then
+        cp "$dir/onie.itb" "$dir/backup.tmp" &&
+        fsync "$dir/backup.tmp" &&
+        cmp "$dir/onie.itb" "$dir/backup.tmp" &&
+        mv -f "$dir/backup.tmp" "$dir/previous.itb" || return 1
+        sync || return 1
+    fi
+    mv -f "$dir/new.tmp" "$dir/$name.itb" || return 1
+    sync
+}
+
+r3_install()
+{
+    r3_copy_fit "$1" nos "$2" && r3_mode nos
+}
+
+r3_update()
+{
+    if ! r3_clean; then
+        r3_in_recovery && [ -s "$dir/previous.itb" ] || return 1
+    fi
+    r3_copy_fit "$1" onie "$2" && r3_default && sync || return 1
+    # Only a successfully staged repair can leave forced recovery.
+    if ! r3_clean; then r3_clear_marker; fi
+}
+
+r3_uninstall()
+{
+    r3_mode install && rm -f "$dir/nos.itb"
+}

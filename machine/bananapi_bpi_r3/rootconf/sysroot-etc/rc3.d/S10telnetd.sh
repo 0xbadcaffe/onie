@@ -1,0 +1,1 @@
+../init.d/serial-only.sh

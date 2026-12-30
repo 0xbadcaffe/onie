@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+# Never store SSH keys in the board firmware environment.
+get_keys_arch()
+{
+    return 1
+}

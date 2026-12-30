@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0
+. /lib/onie/r3-storage
+
+r3_has_nos()
+{
+    if [ -s "${dir:?}/nos.itb" ]; then echo yes; else echo no; fi
+}
+
+r3_select_nos()
+{
+    [ -s "${dir:?}/nos.itb" ] && r3_mode nos
+}
+
+nos_mode_get_arch()
+{
+    r3_on_sd ro r3_has_nos
+}
+
+nos_mode_set_arch()
+{
+    r3_on_sd rw r3_select_nos
+}
+
+nos_mode_clear_arch()
+{
+    case " $(cat /proc/cmdline) " in
+        *" testing "*) return 0 ;;
+    esac
+    r3_on_sd rw r3_mode install
+}
