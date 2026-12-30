@@ -1,0 +1,43 @@
+Banana Pi BPI-R3 hardware validation, 25-29 December 2026
+========================================================
+
+U-Boot 2024.10, 32 GB microSD, serial console.
+
+Linux 6.18.71, TFTP boot into RAM rescue (976c6a41)
+--------------------------------------------------
+
+    Port          Link cycles    Speed         Duplex
+    WAN               6/6        1000 Mb/s     Full
+    LAN1, LAN2        3/3 each   1000 Mb/s     Full
+    LAN3, LAN4        3/3 each   1000 Mb/s     Full
+
+LAN ports were tested in pairs. WAN was cycled in both runs.
+WAN returned 12 of 12 pings across both runs (0% loss).
+Link negotiation only. LAN throughput was not measured.
+
+    WAN DHCP       Lease obtained with the provisioned ONIE-TLV MAC
+    Discovery      6/6 HTTP downloads matched the installer or updater
+                   via DHCPv4 options 72, 114 and 125
+    microSD        SDHC detected after CMD52/CMD5 probe timeouts
+    Integrity      Boot volume, primary GPT, BL2, FIP, factory data,
+                   both saved environments and TLVs unchanged
+    Kernel taint   0
+
+Install, update, rescue and uninstall passed on RAM loop devices.
+The 6.18.71 image has not been installed on microSD.
+
+Linux 6.18.67, physical microSD
+------------------------------
+
+    Boot           Demo NOS cold boot passed. A/B default preserved.
+    Lifecycle      Discovery, install, rescue, update, rollback,
+                   uninstall and reinstall passed.
+    ONIE-TLV       Serial, MAC and CRC32 survived cold boot and updates.
+    Recovery       Kernel panic triggered reset after 10 seconds.
+                   Reselecting the SD entry booted the backup.
+                   Cold boot with a preset trial marker also selected
+                   the backup when the script was run manually.
+
+U-Boot reported mmc_init -95 once. Readback succeeded on retry.
+Unattended fallback was tested only in QEMU. Power loss during
+a write and recovery from a hard hang remain untested.

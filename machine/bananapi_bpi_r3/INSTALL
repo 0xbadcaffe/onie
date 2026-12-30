@@ -1,0 +1,199 @@
+Banana Pi BPI-R3 (MT7986A)
+==========================
+
+Build
+-----
+
+Use the Debian 13 builder from onie-modernization-2026. From the top
+of a checkout owned by the build user, run
+
+    docker build -t onie-build-env .github/onie-build
+    docker run --rm -v "$PWD:/onie" -w /onie/build-config onie-build-env \
+        make MACHINE=bananapi_bpi_r3 all
+    docker run --rm -v "$PWD:/onie" -w /onie/build-config onie-build-env \
+        ../machine/bananapi_bpi_r3/tests/images
+
+The tree selects the armv8a toolchain and kernel versions. No external
+SDK, proprietary board files or separately built NOS are required.
+The board must already boot from microSD to U-Boot with MMC, FIT,
+script, fatload, fatsize, fatwrite, mw, itest, iminfo and bootm support.
+Keep serial connected at 115200 8N1. The image leaves the boot firmware
+and its environment alone.
+
+Artifacts in build/images
+
+    bananapi_bpi_r3-r0.itb                   ONIE FIT for TFTP or SD
+    onie-bananapi_bpi_r3-r0.bin              FAT32 partition image
+    onie-installer-arm64-bananapi_bpi_r3-r0  in-tree demo NOS installer
+    onie-updater-arm64-bananapi_bpi_r3-r0    ONIE FIT updater
+
+Network and RAM boot
+--------------------
+
+Use a trusted provisioning link on the copper WAN socket. The default
+ONIE DHCP and installer discovery interface is wan. The CPU link is
+eth0. Physical LAN1 through LAN4 are lan0 through lan3 and stay down
+during discovery. Local discovery skips the boot card.
+Use the serial console for administration. Telnet and SSH listeners
+are off. SFP and Wi-Fi are outside this port's scope.
+
+Both FITs retain all five copper PHYs. Linux polls link state to avoid
+lost MT7531 link changes after a warm reset. Allow one poll interval
+after moving a cable.
+
+For rescue, serve the FIT from the directly connected provisioning
+host. Substitute the host and board addresses for the examples below.
+Check the transfer against the host's sha256sum before booting.
+
+    setenv autostart no
+    setenv verify yes
+    setenv ipaddr 192.0.2.2
+    setenv serverip 192.0.2.1
+    tftpboot 0x58000000 bananapi_bpi_r3-r0.itb
+    hash sha256 0x58000000 ${filesize}
+    iminfo 0x58000000
+    setenv bootargs console=ttyS0,115200n8 boot_env=recovery boot_reason=rescue dhcp=wan r3_fixed=1
+    bootm 0x58000000#bananapi_bpi_r3
+
+Use boot_reason=install for automatic NOS discovery, update for ONIE
+discovery, or rescue to run commands manually. Connect discovery only
+to a controlled lab. FIT hashes detect corruption. They do not establish
+an authenticated boot chain or authorize installers.
+
+Dedicated SD layout
+-------------------
+
+Use a spare card with a verified backup, working firmware and a valid
+GPT. Preserve all existing boot and factory areas. The following
+dedicated partitions are required, in units of 512-byte sectors.
+
+    Number  GPT name   First sector  Sectors  Content
+    5       ONIE-R3         1048576   524288  256 MiB FAT32 boot volume
+    6       ONIE-TLV        1572864     2048    1 MiB identity volume
+
+Check for overlapping partitions first. An existing recovery or NOS
+card can contain live data in these ranges. Do not repurpose a reserved
+partition. Write the .bin to the dedicated fifth partition only, never
+to the whole card. Verify each label, start and size before use.
+The FAT image contains boot.scr, onie.itb, mode (install) and
+r3.try (C). Keep partition 6 raw.
+From U-Boot run
+
+    mmc dev 0
+    part list mmc 0
+    mmc dev 0 && fatload mmc 0:5 0x51000000 boot.scr 0x10000 && source 0x51000000
+
+The first successful boot enters installer discovery. To keep an
+existing U-Boot menu, inspect printenv and append the next unused
+entry. For example, with bootmenu_0 through bootmenu_3 already in
+use and a bootcmd that runs bootmenu, try this in RAM first.
+
+    setenv onie_sd 'mmc dev 0 && fatload mmc 0:5 0x51000000 boot.scr 0x10000 && source 0x51000000'
+    setenv bootmenu_4 'ONIE SD - boot selected mode=run onie_sd'
+    bootmenu
+
+The saved menu default and the mode file on the card are independent.
+For a one-boot unattended trial with the SD command at bootmenu_4,
+check the command first and use its zero-based index as the default.
+
+    printenv bootmenu_4 onie_sd bootcmd bootmenu_default
+    setenv bootmenu_default 4
+    bootmenu 3
+
+Leave the keyboard idle. Entry 5 should start after three seconds.
+Without saveenv this choice lasts only until reset. Do not save it
+on an A/B test card if the original default must remain in place.
+
+For a dedicated ONIE deployment with bootcmd set to bootmenu, keep
+an independent rescue entry and a backup of both environment copies.
+Set the SD entry and its matching default from a fresh prompt. Check
+printenv before using saveenv, which saves the entire environment.
+Use a nonzero countdown so an operator can enter rescue.
+
+Identity and lifecycle
+----------------------
+
+No board vendor PEN has been assigned by this port. VENDOR_ID is
+unset pending maintainer guidance. ONIE uses its own enterprise number
+for DHCP discovery independently of this field.
+
+The BPI-R3 has no assumed factory ONIE EEPROM. The standard ONIE
+TlvInfo applet operates on the first 2048 bytes of ONIE-TLV through
+/dev/onie-tlv after layout validation. This removable identity travels
+with the card and provides no hardware root of trust. Provision a
+unique operator-owned serial number and allocated unicast MAC once,
+from rescue, with real values for SERIAL and MAC. Back up partition 6
+off the card and check for existing owner data before writing.
+For this one-port profile, allocate one address. On an isolated lab
+network use a unique locally administered unicast address and a lab
+serial. Keep them with the card inventory, out of the image.
+
+    onie-syseeprom -s "0x21=BPI-R3,0x23=$SERIAL,0x24=$MAC,0x28=arm64-bananapi_bpi_r3-r0,0x2a=1"
+    sync
+    onie-syseeprom
+    onie-sysinfo -s
+    onie-sysinfo -e
+
+Verify the actual fields before rebooting. A blank or corrupt record can
+cause the applet to display an empty default table with a valid CRC.
+Network initialization applies the stored MAC on the next ONIE boot.
+It does not set the U-Boot MAC or configure an independently installed
+NOS. After boot, copy tests/sd-identity to /tmp and run
+
+    sh /tmp/sd-identity "$SERIAL" "$MAC"
+
+Repeat in rescue and the demo after an update. Compare the partition
+hashes and check the DHCP server observed the expected source MAC.
+The test only reads the card. An unprovisioned card uses the driver
+MAC and reports an unknown serial. Never clone an identity across
+boards. The updater leaves firmware, TLVs and the boot script alone.
+
+From rescue on a provisioned test card, one operation per boot
+
+    onie-nos-install http://192.0.2.1/onie-installer-arm64-bananapi_bpi_r3-r0
+    onie-self-update http://192.0.2.1/onie-updater-arm64-bananapi_bpi_r3-r0
+    onie-uninstaller
+
+The demo installer verifies the platform, copies a FIT to nos.itb,
+checks the copy and selects it. The demo provides install, rescue,
+update and uninstall commands. onie-boot-mode -g reads the next mode.
+Use onie-boot-mode -o with install, rescue, update, uninstall or none.
+The mode file must contain exactly one LF-terminated record.
+Valid records are install, rescue, update, x (uninstall) and nos.
+Missing or malformed records select rescue.
+A normal SD rescue restores the default selection. Uninstall removes
+only the managed NOS FIT and returns to install mode. It does not
+sanitize media. The updater checks the new payload, keeps previous.itb
+and selects the default boot mode. FAT updates are not power-fail atomic.
+
+Recovery after handoff
+----------------------
+
+A new volume has no backup. After the first ONIE update, boot.scr
+overwrites C (clean) with T (trial) and checks the byte before booting
+the primary. Keeping the file allocated avoids stale FAT32 free-space
+counts. A normal NOS boot leaves it alone. Before discovery, ONIE
+checks the SD layout, WAN device, kernel taint and discovery programs.
+Only a healthy primary restores C. No DHCP lease is required.
+
+A panic requests a reset after ten seconds. On the next SD selection,
+an invalid or pending marker overrides every mode, including uninstall.
+U-Boot selects previous.itb in rescue. If the marker cannot be written
+or read back, U-Boot also selects recovery. A hard hang may need an
+external reset. Keep the A/B test card default and reselect SD after
+reset. Unattended fallback requires SD as the default.
+
+In recovery, use onie-self-update with the matching updater. It keeps
+the backup and clears the marker after a successful repair. The updater
+does not replace boot.scr. Do not manually clear r3.try, downgrade the
+updater or mix a fixed-slot boot script with old userspace. Older cards
+with a transient marker can use the new updater but retain their old
+boot semantics. Omit r3_fixed=1 on manual or TFTP boots of those cards.
+
+If the primary is unreadable, use TFTP rescue or boot the backup.
+
+    setenv bootargs console=ttyS0,115200n8 dhcp=wan boot_env=recovery boot_reason=rescue r3_fixed=1
+    mmc dev 0 && fatload mmc 0:5 0x58000000 previous.itb 0x4000000 && iminfo 0x58000000 && bootm 0x58000000#bananapi_bpi_r3
+
+See tests/README for the host and board procedures. VALIDATION records
+the builds tested on physical hardware and the limits of each run.
