@@ -7,7 +7,9 @@ Linux 6.18.71, physical microSD (fe30defd)
 -----------------------------------------
 
     WAN            DHCPv4 option 114 and HTTP using the provisioned MAC
-    Demo NOS       Install, warm boot, uninstall and reinstall passed
+    Demo NOS       Install, uninstall and reinstall passed
+    Cold boot      Demo booted from SD with a one-time menu selection.
+                   WAN DHCP succeeded, 3/3 pings, 0.401 ms mean RTT.
     ONIE           Update, rescue and trial acknowledgement passed
     Recovery       Pending trial booted the backup via the SD menu.
                    Repair preserved the backup and booted the demo.
@@ -19,7 +21,7 @@ Linux 6.18.71, physical microSD (fe30defd)
 Two warm starts needed intervention. U-Boot failed to load its
 environment once and could not read the GPT on another boot
 (mmc_init -95 on rescan). A reset and MMC reselection restored
-access respectively. The 6.18.71 cold boot remains untested.
+access respectively.
 
 Linux 6.18.71, RAM boot (December 29)
 -------------------------------------
