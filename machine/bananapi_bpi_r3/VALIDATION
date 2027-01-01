@@ -15,7 +15,7 @@ Linux 6.18.71, physical microSD (fe30defd)
                    Repair preserved the backup and booted the demo.
     ONIE-TLV       Serial, product, platform, MAC and CRC32 verified
     Kernel taint   0
-    Restoration    SHA-256 matched the original 256 MiB boot volume,
+    Dec 30 audit   SHA-256 matched the original 256 MiB boot volume,
                    TLVs, both environments, GPT, BL2, factory data and FIP.
 
 Two earlier warm starts needed intervention in U-Boot. One failed
@@ -26,6 +26,14 @@ access. The cause is unresolved.
 January 1 retest, one Linux reboot and four U-Boot resets
     5/5 matched SHA-256 for the GPT header and entries, both
     environments, boot.scr, primary, backup and demo FITs.
+
+January 1 unattended recovery, SD temporarily selected by default
+    A test FIT with an empty initramfs panicked. With no serial
+    input, the board reset after the 10 s countdown and booted
+    previous.itb in rescue. Initial reboot to console took 34.61 s.
+    The updater cleared the pending marker (T to C). The repaired
+    primary passed its rescue boot. Both U-Boot environment copies
+    matched their original hashes after restoring default A.
 
 Linux 6.18.71, RAM boot (December 29)
 -------------------------------------
@@ -39,6 +47,4 @@ LAN ports were tested in pairs for link negotiation only.
 WAN returned 12/12 pings. All six installer and updater downloads
 via DHCPv4 options 72, 114 and 125 matched the build.
 
-Earlier tests on Linux 6.18.67 passed demo cold boot and recovery
-after a panic (10 s reset, manual SD selection). Only QEMU tested
-unattended fallback. Power loss during writes remains untested.
+Power loss during SD writes remains untested.

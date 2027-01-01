@@ -90,3 +90,20 @@ demo. Test the backup before restoring the original updater. For
 uninstall, run uninstall in the demo and select SD. Check for the
 install mode and absence of nos.itb from U-Boot before offering the
 installer again. Stop the DHCP and file servers after the test.
+
+Unattended recovery on a dedicated test card
+--------------------------------------------
+
+Back up both U-Boot environments and the boot volume. Use a working
+SD default with independent serial rescue and a verified previous.itb.
+A one-boot menu selection expires on reset and cannot test this path.
+
+Build a test FIT as in boot-recovery with the board DTB, the same
+kernel and an empty initramfs. Replace only the test primary, leaving
+the backup intact. Start with mode set to rescue and r3.try set to C.
+Reboot and record serial without sending any input. Expect a panic,
+a 10 s countdown, a second U-Boot banner and the backup in rescue.
+Check boot_env=recovery, boot_reason=rescue and r3.try still at T.
+Restore the original menu default and verify both environment copies.
+Repair with the real updater. Select SD and check the demo, the clean
+marker, all FIT hashes and the identity as above.
