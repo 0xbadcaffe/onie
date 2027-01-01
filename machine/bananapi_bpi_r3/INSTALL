@@ -110,6 +110,19 @@ Set the SD entry and its matching default from a fresh prompt. Check
 printenv before using saveenv, which saves the entire environment.
 Use a nonzero countdown so an operator can enter rescue.
 
+If U-Boot reports an invalid environment or missing partition
+table after a warm reset, stop autoboot. Do not run saveenv or
+repartition the card. Check access from the serial prompt.
+
+    mmc dev 0
+    mmc info
+    part list mmc 0
+    fatls mmc 0:5
+
+If reads fail, reset and recheck the card and saved environment.
+A successful MMC read alone does not reload a missing menu. Check bootcmd
+and the menu entries before continuing.
+
 Identity and lifecycle
 ----------------------
 
